@@ -61,3 +61,28 @@ def test_virtual_noosphere(client):
 
 def test_bad_window_400(client):
     assert client.get("/documents?window=bogus").status_code == 400
+
+
+def test_time_slice_uses_metadata_occurred_at_over_ingest_time(test_client, test_store):
+    """A late-ingested doc (created now) whose content happened 20 days ago is sliced by when it
+    happened; one ingested long ago but happening yesterday falls inside a 1w window."""
+    import json
+    c = test_store.conn
+    c.execute("INSERT INTO documents (id,title,created_at,metadata) VALUES (?,?,?,?)",
+              ("late", "late", _ts(0), json.dumps({"occurred_at": _ts(20)})))
+    c.execute("INSERT INTO documents (id,title,created_at,metadata) VALUES (?,?,?,?)",
+              ("recent_work", "rw", _ts(30), json.dumps({"occurred_at": _ts(1)})))
+    c.execute("INSERT INTO documents (id,title,created_at) VALUES (?,?,?)", ("plain", "p", _ts(2)))
+    c.commit()
+    ids = {d["id"] for d in test_client.get("/documents?window=1w").json()["documents"]}
+    assert ids == {"recent_work", "plain"}
+
+
+def test_malformed_metadata_falls_back_to_created_at(test_client, test_store):
+    c = test_store.conn
+    c.execute("INSERT INTO documents (id,title,created_at,metadata) VALUES (?,?,?,?)",
+              ("broken", "b", _ts(1), "{not json"))
+    c.commit()
+    r = test_client.get("/documents?window=1w")
+    assert r.status_code == 200
+    assert "broken" in {d["id"] for d in r.json()["documents"]}

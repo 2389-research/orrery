@@ -31,7 +31,7 @@ async def summarize_segment(relay, model, context: str, segment_text: str) -> st
     prompt = (
         f"{_SEGMENT_INSTRUCTIONS}\n\n"
         f"{context}\n\n"
-        f"SEGMENT (chronological turns):\n{segment_text[:8000]}\n\n"
+        f"SEGMENT (chronological turns):\n{segment_text[:16000]}\n\n"
         "Neutral segment summary:"
     )
     resp = await relay.complete(model=model, max_tokens=384,

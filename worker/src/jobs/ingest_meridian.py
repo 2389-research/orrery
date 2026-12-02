@@ -16,6 +16,7 @@ from ..summarization_relay import build_summarization_relay
 from ..summarization_route import resolve_summarization
 from .meridian_reader import (
     make_fetch, list_changed_sessions, get_session, get_agents, get_records, iter_agent_segments,
+    iter_task_units, _created_at_fmt, _clip,
 )
 from .upsert_document import _recount_collection
 from .work_unit import resolve_work_units
@@ -79,6 +80,53 @@ def _resolve_parents(agents: list[dict], records: list[dict]) -> dict:
     return parents
 
 
+def _units(agents, records, segmentation: str = "segment") -> list[dict]:
+    """The leaf units of a session. "segment" (default): fixed ~3k-char runs per agent.
+    "task" (experiment): one unit per human-prompted task of each root agent, big tasks split
+    into phases, linked subagents folded into their parent (see iter_task_units)."""
+    if segmentation == "task":
+        parents = _resolve_parents(agents, records)
+        linked = {aid for aid, p in parents.items() if p is not None}
+        return [u for u in iter_task_units(records, agents, linked) if u["text"].strip()]
+    return [s for s in iter_agent_segments(records, agents) if s["text"].strip()]
+
+
+async def _summarize_unit(relay, model, ctx: str, seg: dict) -> str:
+    """Extractive units (tiny tasks) skip the model; task units add their prompt to the context."""
+    if seg.get("extractive"):
+        return seg["extractive"]
+    if seg.get("prompt"):
+        ctx = f"{ctx}\nThe human's prompt for this task: {_clip(seg['prompt'], 1200)}"
+    return await summarize_segment(relay, model, ctx, seg["text"])
+
+
+def _leaf_title(agent_title: str, seg: dict, phases_per_task: dict) -> str:
+    if "task" not in seg:
+        return f"{agent_title} · part {seg['seq'] + 1}"
+    t = f"{agent_title} · task {seg['task'] + 1}"
+    if phases_per_task.get((seg["agent_id"], seg["task"]), 1) > 1:
+        t += f" · phase {seg['phase'] + 1}"
+    return t
+
+
+def _leaf_meta(seg: dict) -> dict | None:
+    if "task" not in seg:
+        return None
+    return {"agent_id": seg["agent_id"], "task": seg["task"], "phase": seg["phase"],
+            "prompt": _clip(seg.get("prompt") or "", 500) or None,
+            "occurred_at": seg.get("occurred_at"), "ended_at": seg.get("ended_at"),
+            "unit": "extractive" if seg.get("extractive") else "summary"}
+
+
+def _phases_per_task(segments) -> dict:
+    out: dict = {}
+    for s in segments:
+        if "task" in s:
+            k = (s["agent_id"], s["task"])
+            out[k] = out.get(k, 0) + 1
+    return out
+
+
 def _children_hash(summaries: list[str]) -> str:
     return hashlib.sha256(json.dumps(summaries).encode()).hexdigest()
 
@@ -125,6 +173,7 @@ def _agent_meta(a, aid, parent_id, depth, work_unit=None):
 
 def _session_meta(session_key, session, pr_links, children_hash, work_unit=None):
     return {"session_key": session_key, "contributor": session.get("contributor"),
+            "occurred_at": _created_at_fmt(session.get("started_at")),
             "cwd": session.get("cwd"), "git_branch": session.get("git_branch"),
             "lifecycle": session.get("lifecycle"), "started_at": session.get("started_at"),
             "last_activity_at": session.get("last_activity_at"), "pr_links": pr_links,
@@ -146,12 +195,13 @@ def _invalidate_doc(conn, doc_id):
 
 
 async def _rederive_session(conn, relay, sum_model, fetch, collection_id, session_key, session,
-                            revision, known, classify_model=None, taxonomy=None, sum_relay=None) -> str:
+                            revision, known, classify_model=None, taxonomy=None, sum_relay=None,
+                            segmentation: str = "segment") -> str:
     """Memoized incremental update. LLM calls happen first (nothing written until they all
     succeed); then one transaction applies leaf/group changes and bumps last_revision."""
     agents = get_agents(fetch, session_key)
     records = get_records(fetch, session_key)
-    segments = [s for s in iter_agent_segments(records, agents) if s["text"].strip()]
+    segments = _units(agents, records, segmentation)
     title = _session_title(session_key, session)
     ctx = f"Session project: {session.get('cwd') or '(unknown)'}"
     group_id = known[1]
@@ -170,7 +220,7 @@ async def _rederive_session(conn, relay, sum_model, fetch, collection_id, sessio
             continue
         summ = by_hash.get(seg["content_hash"])  # same text seen elsewhere in this session
         if summ is None:
-            summ = await summarize_segment(sum_relay or relay, sum_model, ctx, seg["text"])
+            summ = await _summarize_unit(sum_relay or relay, sum_model, ctx, seg)
             if not summ:
                 print(f"[ingest_meridian] session {session_key}: empty segment summary, will retry", flush=True)
                 return "retry"
@@ -257,6 +307,7 @@ async def _rederive_session(conn, relay, sum_model, fetch, collection_id, sessio
                 write_doc(conn, collection_id, c, SESSION_CONTENT_TYPE, "group", parent_title,
                           "classified", titles[aid], dom, metadata=meta, source_path=source_path)
         current = set()
+        ppt = _phases_per_task(segments)
         for seg, summ, action in plan:
             aid, seq = seg["agent_id"], seg["seq"]
             current.add((aid, seq))
@@ -265,7 +316,8 @@ async def _rederive_session(conn, relay, sum_model, fetch, collection_id, sessio
             if action == "replace":
                 _invalidate_doc(conn, stored[(aid, seq)]["leaf"])
             leaf_id = write_doc(conn, collection_id, summ, SESSION_CONTENT_TYPE, "leaf", titles[aid],
-                                "classified", f"{titles[aid]} · part {seq + 1}", dom, source_path=source_path)
+                                "classified", _leaf_title(titles[aid], seg, ppt), dom,
+                                metadata=_leaf_meta(seg), source_path=source_path)
             conn.execute(
                 "INSERT INTO meridian_segments (session_key, segment_hash, agent_id, seq, summary, leaf_doc_id) "
                 "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(session_key, agent_id, seq) DO UPDATE SET "
@@ -297,7 +349,7 @@ async def _rederive_session(conn, relay, sum_model, fetch, collection_id, sessio
 
 
 async def _process_session(conn, relay, sum_model, classify_model, taxonomy, fetch,
-                           collection_id, item, sum_relay=None) -> str:
+                           collection_id, item, sum_relay=None, segmentation: str = "segment") -> str:
     """Returns 'ingested' | 'updated' | 'skipped' | 'retry' (empty model output)."""
     session_key = item.get("session_key")
     if not session_key:
@@ -311,11 +363,11 @@ async def _process_session(conn, relay, sum_model, classify_model, taxonomy, fet
             return "skipped"  # nothing new: no LLM calls, no writes
         return await _rederive_session(conn, relay, sum_model, fetch, collection_id, session_key,
                                        session, revision, known, classify_model, taxonomy,
-                                       sum_relay=sum_relay)
+                                       sum_relay=sum_relay, segmentation=segmentation)
 
     agents = get_agents(fetch, session_key)
     records = get_records(fetch, session_key)
-    segments = [s for s in iter_agent_segments(records, agents) if s["text"].strip()]
+    segments = _units(agents, records, segmentation)
     if not segments:
         return "skipped"
 
@@ -324,7 +376,7 @@ async def _process_session(conn, relay, sum_model, classify_model, taxonomy, fet
 
     summaries = []  # (segment, summary)
     for seg in segments:
-        s = await summarize_segment(sum_relay or relay, sum_model, ctx, seg["text"])
+        s = await _summarize_unit(sum_relay or relay, sum_model, ctx, seg)
         if not s:
             print(f"[ingest_meridian] session {session_key}: empty segment summary, will retry", flush=True)
             return "retry"
@@ -396,11 +448,12 @@ async def _process_session(conn, relay, sum_model, classify_model, taxonomy, fet
             content = agent_rollups.get(aid) or a.get("description") or "(no recorded activity)"
             write_doc(conn, collection_id, content, SESSION_CONTENT_TYPE, "group", parent_title,
                       "classified", titles[aid], dom, metadata=meta, source_path=source_path)
+        ppt = _phases_per_task(segments)
         for aid, items in by_agent.items():
             for seg, s in items:
-                leaf_title = f"{titles[aid]} · part {seg['seq'] + 1}"
                 leaf_id = write_doc(conn, collection_id, s, SESSION_CONTENT_TYPE, "leaf", titles[aid],
-                                    "classified", leaf_title, dom, source_path=source_path)
+                                    "classified", _leaf_title(titles[aid], seg, ppt), dom,
+                                    metadata=_leaf_meta(seg), source_path=source_path)
                 conn.execute(
                     "INSERT INTO meridian_segments (session_key, segment_hash, agent_id, seq, "
                     "summary, leaf_doc_id) VALUES (?, ?, ?, ?, ?, ?)",
@@ -440,6 +493,7 @@ async def run_ingest_meridian(job: dict, db_path: str) -> None:
     collection_id = config["collection_id"]
     spec_id = config.get("spec_id")
     fetch = make_fetch(config["server_url"])
+    segmentation = config.get("segmentation") or "segment"
     summ_relay = build_summarization_relay(settings)
     sum_relay, sum_model = resolve_summarization(
         settings, db_path, local_relay=relay, summ_relay=summ_relay)
@@ -457,7 +511,8 @@ async def run_ingest_meridian(job: dict, db_path: str) -> None:
         for item in items:
             try:
                 outcome = await _process_session(conn, relay, sum_model, classify_model, taxonomy,
-                                                 fetch, collection_id, item, sum_relay=sum_relay)
+                                                 fetch, collection_id, item, sum_relay=sum_relay,
+                                                 segmentation=segmentation)
             except Exception as e:  # one bad session must not block the cursor for all the rest
                 print(f"[ingest_meridian] session {item.get('session_key')}: {type(e).__name__}: {e}, "
                       "will retry", flush=True)
