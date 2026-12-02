@@ -175,6 +175,86 @@ class MeridianIngestRequest(BaseModel):
         return _http_url(v)
 
 
+class ImportDocument(BaseModel):
+    """One document of a POST /collections/import. `key` is its identity within the
+    collection (source_path = <collection path>/<key>), so re-importing a key updates it in
+    place. `parent` names another key in the same import."""
+    key: str = Field(min_length=1, pattern=r"^[^/]+$")
+    title: str = Field(min_length=1)
+    content: str = Field(min_length=1)
+    role: str = Field(default="leaf", pattern=r"^(root|group|leaf)$")
+    parent: str | None = None
+    # Default follows repo collections: leaves emit co-occurrence, summaries above them don't.
+    emits_cooccurrence: bool | None = None
+    content_type: str = "text"
+    metadata: dict | None = None
+
+
+class CollectionImportRequest(BaseModel):
+    """A structured collection built by a flow outside Orrery (#137). No model work happens
+    in the route; the worker upserts each document and runs the normal classify/extract
+    pipeline on it. Consumers separate imported documents from others with slices
+    (?collection= / ?silo= / ?kind=), not by skipping extraction."""
+    name: str = Field(min_length=1)
+    kind: str = Field(min_length=1)       # collection TYPE, e.g. "docsum"
+    path: str = Field(min_length=1)       # unique collection key, e.g. "docsum://<workspace>"
+    replace: bool = False                 # soft-delete members missing from this import
+    provenance_kind: str | None = None    # silo provenance override (see pipeline/silo.py)
+    domain_path: str | None = Field(default=None, min_length=1)  # set to skip per-doc classification
+    documents: list[ImportDocument] = Field(min_length=1)
+
+    @field_validator("kind")
+    @classmethod
+    def _check_kind(cls, v: str) -> str:
+        # Built-in flows own their kinds. Reusing one would let an import pass the
+        # same-kind check in the route and write into (or `replace` away) a repo's,
+        # meridian's, etc. collection.
+        from .pipeline.silo import FLOW_DEFAULT_KIND
+        if v in FLOW_DEFAULT_KIND:
+            raise ValueError(f"kind {v!r} is reserved for a built-in ingest flow")
+        return v
+
+    @field_validator("provenance_kind")
+    @classmethod
+    def _check_provenance(cls, v: str | None) -> str | None:
+        from .pipeline.silo import KINDS
+        if v is not None and v not in KINDS:
+            raise ValueError(f"provenance_kind must be one of {sorted(KINDS)}")
+        return v
+
+    @field_validator("path")
+    @classmethod
+    def _norm_path(cls, v: str) -> str:
+        # The worker keys documents at <path>/<key>; 'x' and 'x/' must be one collection.
+        v = v.rstrip("/")
+        if not v:
+            raise ValueError("path must not be empty")
+        return v
+
+    @field_validator("documents")
+    @classmethod
+    def _check_tree(cls, docs: list[ImportDocument]) -> list[ImportDocument]:
+        seen_keys: set[str] = set()
+        dup = {d.key for d in docs if d.key in seen_keys or seen_keys.add(d.key)}
+        if dup:
+            raise ValueError(f"duplicate document keys: {sorted(dup)}")
+        parent = {d.key: d.parent for d in docs}
+        for d in docs:
+            if d.parent is not None and d.parent not in parent:
+                raise ValueError(f"document {d.key!r} has unknown parent {d.parent!r}")
+        acyclic: set[str] = set()   # keys whose chain is known to reach a root: O(n) overall
+        for start in parent:
+            path, on_path, k = [], set(), start
+            while k is not None and k not in acyclic:
+                if k in on_path:
+                    raise ValueError(f"parent cycle through {k!r}")
+                on_path.add(k)
+                path.append(k)
+                k = parent[k]
+            acyclic.update(path)
+        return docs
+
+
 class SetSummarizationRequest(BaseModel):
     """Per-workspace summarization override. `model` null/omitted clears it."""
     target: str

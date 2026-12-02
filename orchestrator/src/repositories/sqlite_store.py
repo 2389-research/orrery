@@ -58,6 +58,17 @@ def _facets_from_metadata(raw) -> dict:
     return {}
 
 
+def _metadata_dict(raw) -> dict | None:
+    """documents.metadata parsed to a dict; None when absent, malformed or not an object."""
+    if not raw:
+        return None
+    try:
+        meta = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    return meta if isinstance(meta, dict) else None
+
+
 class SQLiteDocumentRepository(DocumentRepository):
     def __init__(self, conn: sqlite3.Connection):
         self._conn = conn
@@ -85,6 +96,7 @@ class SQLiteDocumentRepository(DocumentRepository):
             thumbnail_path=row["thumbnail_path"] if "thumbnail_path" in row.keys() else None,
             silo_id=row["silo_id"] if "silo_id" in row.keys() else None,
             facets=_facets_from_metadata(row["metadata"] if "metadata" in row.keys() else None),
+            metadata=_metadata_dict(row["metadata"] if "metadata" in row.keys() else None),
         )
 
     def get_titles(self, ids):

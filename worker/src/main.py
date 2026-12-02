@@ -160,6 +160,9 @@ async def handle_job(job: dict, db_path: str) -> None:
     elif job["type"] == "generate_commentary":
         from .jobs.generate_commentary import run_generate_commentary
         await run_generate_commentary(job, db_path)
+    elif job["type"] == "import_collection":
+        from .jobs.import_collection import run_import_collection
+        await run_import_collection(job, db_path)
     elif job["type"] == "scan_source":
         from .jobs.scan_source import run_scan_source
         await run_scan_source(job, db_path)

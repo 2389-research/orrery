@@ -50,7 +50,11 @@ def list_documents(limit: int = 50, offset: int = 0,
     return {"documents": result, "scope": _scope(slc)} if slc is not None else result
 
 @router.get("/documents/{document_id}")
-def get_document(document_id: str, auth: AuthStore = Depends(get_auth_store), qid: str = Depends(query_id)):
+def get_document(document_id: str, include: str | None = None,
+                 auth: AuthStore = Depends(get_auth_store), qid: str = Depends(query_id)):
+    """`?include=metadata` adds the stored metadata object (#137): an outside flow that
+    imported a structured collection reads its fields back without parsing the content.
+    Opt-in, so the default read keeps exposing only the curated `facets`."""
     store = auth.store
     doc = store.documents.get(document_id)
     if not doc:
@@ -65,7 +69,10 @@ def get_document(document_id: str, auth: AuthStore = Depends(get_auth_store), qi
     # shows up on the very next read, with no per-doc copy to go stale (task 11a).
     kind = silo_kinds_of(store.conn, [doc.silo_id]).get(doc.silo_id)
     store.close()
+    wanted = {s.strip() for s in (include or "").split(",")}
+    extra = {"metadata": doc.metadata} if "metadata" in wanted else {}
     return {
+        **extra,
         "id": doc.id, "title": doc.title, "source_path": doc.source_path,
         "content": doc.content, "status": doc.status, "created_at": doc.created_at,
         "content_type": doc.content_type,
