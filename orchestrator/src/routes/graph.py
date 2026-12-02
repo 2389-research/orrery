@@ -247,9 +247,14 @@ def _collection_structure(store, collection_id: str, max_files: int) -> dict:
     modules = []
     seen = set()
     for m in (d for d in docs if d["role"] == "group"):
+        # A leaf names its group by the group's title (codesum: titles are module paths)
+        # or by the group's source_path (POST /collections/import, whose titles are free
+        # text and need not be unique). Codesum leaves' parent_path is repo-relative and
+        # its groups' source_path absolute, so the two keys never cross-match.
         mpath = m["title"]
-        seen.add(mpath)
-        mfiles = [file_dict(f) for f in files_by_parent.get(mpath, [])]
+        keys = [mpath] + ([m["source_path"]] if m["source_path"] and m["source_path"] != mpath else [])
+        seen.update(keys)
+        mfiles = [file_dict(f) for k in keys for f in files_by_parent.get(k, [])]
         # `id` is the module-level code_intent doc — lets the viz open the module's
         # grounded summary in the same doc reader it uses for files.
         modules.append({"id": m["id"], "path": mpath, "summary": m["content"],

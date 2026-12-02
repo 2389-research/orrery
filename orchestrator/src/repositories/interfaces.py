@@ -39,6 +39,10 @@ class Document:
     # (never the raw blob). `work_unit` is the first key; the key is absent for docs
     # that don't have one, so facets is {} for vault/pdf/repo docs.
     facets: dict = field(default_factory=dict)
+    # The stored documents.metadata, parsed (None when absent or malformed). Returned by
+    # the single-document read so a consumer of an imported collection (#137) gets its
+    # structured fields back without parsing them out of the rendered content.
+    metadata: dict | None = None
 
 
 @dataclass

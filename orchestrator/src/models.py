@@ -171,6 +171,55 @@ class MeridianIngestRequest(BaseModel):
         return _http_url(v)
 
 
+class ImportDocument(BaseModel):
+    """One document of a POST /collections/import. `key` is its identity within the
+    collection (source_path = <collection path>/<key>), so re-importing a key updates it in
+    place. `parent` names another key in the same import."""
+    key: str = Field(min_length=1, pattern=r"^[^/]+$")
+    title: str = Field(min_length=1)
+    content: str = Field(min_length=1)
+    role: str = Field(default="leaf", pattern=r"^(root|group|leaf)$")
+    parent: str | None = None
+    # Default follows repo collections: leaves emit co-occurrence, summaries above them don't.
+    emits_cooccurrence: bool | None = None
+    content_type: str = "text"
+    metadata: dict | None = None
+
+
+class CollectionImportRequest(BaseModel):
+    """A structured collection built by a flow outside Orrery (#137). No model work happens
+    in the route; the worker upserts each document and runs the normal classify/extract
+    pipeline on it. Consumers separate imported documents from others with slices
+    (?collection= / ?silo= / ?kind=), not by skipping extraction."""
+    name: str = Field(min_length=1)
+    kind: str = Field(min_length=1)       # collection TYPE, e.g. "docsum"
+    path: str = Field(min_length=1)       # unique collection key, e.g. "docsum://<workspace>"
+    replace: bool = False                 # soft-delete members missing from this import
+    provenance_kind: str | None = None    # silo provenance override (see pipeline/silo.py)
+    domain_path: str | None = None        # set to skip per-document classification
+    documents: list[ImportDocument] = Field(min_length=1)
+
+    @field_validator("documents")
+    @classmethod
+    def _check_tree(cls, docs: list[ImportDocument]) -> list[ImportDocument]:
+        seen_keys: set[str] = set()
+        dup = {d.key for d in docs if d.key in seen_keys or seen_keys.add(d.key)}
+        if dup:
+            raise ValueError(f"duplicate document keys: {sorted(dup)}")
+        parent = {d.key: d.parent for d in docs}
+        for d in docs:
+            if d.parent is not None and d.parent not in parent:
+                raise ValueError(f"document {d.key!r} has unknown parent {d.parent!r}")
+        for start in parent:
+            seen, k = set(), start
+            while k is not None:
+                if k in seen:
+                    raise ValueError(f"parent cycle through {k!r}")
+                seen.add(k)
+                k = parent[k]
+        return docs
+
+
 class SetSummarizationRequest(BaseModel):
     """Per-workspace summarization override. `model` null/omitted clears it."""
     target: str

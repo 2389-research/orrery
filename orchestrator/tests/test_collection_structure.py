@@ -180,3 +180,24 @@ def test_structure_excludes_invalidated_docs(test_client, test_store):
 
 def test_structure_404_for_unknown_repo(test_client):
     assert test_client.get("/collections/nope/structure").status_code == 404
+
+
+def test_structure_groups_leaves_by_parent_source_path(test_client, test_store):
+    """Imported collections (#137) name a leaf's parent by the parent's source_path, since
+    their titles are free text and need not be unique. Repo collections keep naming it by
+    the group's title; both must bucket the leaf under its group, not under (root)."""
+    c = test_store.conn
+    test_store.collections.create("imp", "imp", "docsum://w", "docsum://w", kind="docsum")
+    for did, sp in (("g1", "docsum://w/S5"), ("g2", "docsum://w/S6")):
+        # Same title on purpose: title is not an identity for imported groups.
+        c.execute("INSERT INTO documents (id, title, source_path) VALUES (?, 'Section', ?)", (did, sp))
+        test_store.collections.link_document(did, "imp", role="group", parent_path="docsum://w/S")
+    c.execute("INSERT INTO documents (id, title, source_path) VALUES ('l1', 'S5.2', 'docsum://w/S5.2')")
+    test_store.collections.link_document("l1", "imp", role="leaf", parent_path="docsum://w/S5")
+    c.commit()
+
+    mods = test_client.get("/collections/imp/structure").json()["modules"]
+    by_id = {m["id"]: [f["id"] for f in m["files"]] for m in mods}
+    assert by_id.get("g1") == ["l1"]
+    assert by_id.get("g2") == []
+    assert all(m["path"] != "(root)" for m in mods)
