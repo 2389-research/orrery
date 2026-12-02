@@ -45,6 +45,12 @@ async def import_collection(request: CollectionImportRequest,
                     detail=f"collection path {request.path!r} belongs to a "
                            f"{existing['kind']!r} collection, not {request.kind!r}")
             collection_id = existing["id"]
+            # The importer owns this collection: a re-import may rename it or re-classify
+            # its silo. A provenance change takes effect on the next co-occurrence pass.
+            store.conn.execute(
+                "UPDATE collections SET name = ?, provenance_kind = COALESCE(?, provenance_kind) "
+                "WHERE id = ?", (request.name, request.provenance_kind, collection_id))
+            store.conn.commit()
 
         job_id = str(uuid.uuid4())
         store.jobs.create(job_id, "import_collection", collection_id, {

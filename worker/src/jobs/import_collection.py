@@ -19,20 +19,25 @@ from .upsert_document import upsert_document, _recount_collection
 
 
 def _foreign(conn, collection_id: str, source_path: str) -> bool:
-    """True when an active document already sits at source_path but is not a member of
-    this collection. upsert_document would adopt it and rewrite its membership, pulling
-    it out of whatever collection it belongs to; an import must never do that."""
+    """True when an active document already sits at source_path and is not exclusively a
+    member of this collection. On a content change upsert_document drops EVERY membership
+    of the doc before writing this one, so a doc that is outside this collection, or also
+    in another, would be pulled out of that other collection; an import must never do that."""
     row = conn.execute(
-        "SELECT d.id, EXISTS(SELECT 1 FROM document_collections dc WHERE dc.document_id = d.id "
-        "AND dc.collection_id = ?) AS mine FROM documents d "
-        "WHERE d.source_path = ? AND d.invalid_at IS NULL", (collection_id, source_path)).fetchone()
-    return row is not None and not row["mine"]
+        "SELECT EXISTS(SELECT 1 FROM document_collections dc WHERE dc.document_id = d.id "
+        "AND dc.collection_id = ?) AS mine, "
+        "EXISTS(SELECT 1 FROM document_collections dc WHERE dc.document_id = d.id "
+        "AND dc.collection_id != ?) AS shared FROM documents d "
+        "WHERE d.source_path = ? AND d.invalid_at IS NULL",
+        (collection_id, collection_id, source_path)).fetchone()
+    return row is not None and (not row["mine"] or bool(row["shared"]))
 
 
-def _sync_membership(conn, doc_id, collection_id, parent_path, role, emits) -> None:
-    """upsert_document skips an unchanged body entirely, membership included, so a re-import
-    that only moves a document in the tree (new parent / role / emits) would be lost. Write
-    the membership every time; if the emits gate flipped, re-project the doc's edges."""
+def _sync_unchanged(conn, doc_id, collection_id, parent_path, role, emits, content_type) -> None:
+    """upsert_document skips an unchanged body (persisting only title + metadata), so a
+    re-import that only moves a document in the tree (parent / role / emits) or retypes it
+    would be lost. Write those every time; if the emits gate flipped, re-project edges."""
+    conn.execute("UPDATE documents SET content_type = ? WHERE id = ?", (content_type, doc_id))
     old = conn.execute(
         "SELECT emits_cooccurrence FROM document_collections WHERE document_id = ? AND collection_id = ?",
         (doc_id, collection_id)).fetchone()
@@ -57,26 +62,30 @@ async def import_collection(conn, relay, settings, config: dict) -> dict:
 
     seen: set[str] = set()
     actions = {"created": 0, "updated": 0, "skipped": 0, "conflict": 0}
+    conflicts: list[str] = []
     for d in config["documents"]:
         source_path = sp(d["key"])
         seen.add(source_path)
         if _foreign(conn, collection_id, source_path):
             actions["conflict"] += 1
+            conflicts.append(d["key"])
             continue
         role = d.get("role") or "leaf"
         emits = d.get("emits_cooccurrence")
         if emits is None:
             emits = role == "leaf"
         parent_path = sp(d["parent"]) if d.get("parent") else None
+        content_type = d.get("content_type") or "text"
         res = await upsert_document(
             conn, relay, settings, source_path=source_path, title=d["title"],
             content=d["content"], collection_id=collection_id, role=role,
-            parent_path=parent_path, content_type=d.get("content_type") or "text",
+            parent_path=parent_path, content_type=content_type,
             metadata=d.get("metadata"), domain_path=domain_path,
-            classify=domain_path is None, emits_cooccurrence=emits)
+            classify=not domain_path, emits_cooccurrence=emits)
         actions[res["action"]] = actions.get(res["action"], 0) + 1
         if res["action"] == "skipped":
-            _sync_membership(conn, res["document_id"], collection_id, parent_path, role, emits)
+            _sync_unchanged(conn, res["document_id"], collection_id, parent_path, role, emits,
+                            content_type)
             conn.commit()
 
     deleted = 0
@@ -94,7 +103,7 @@ async def import_collection(conn, relay, settings, config: dict) -> dict:
 
     _recount_collection(conn, collection_id)
     conn.commit()
-    return {"actions": actions, "deleted": deleted}
+    return {"actions": actions, "deleted": deleted, "conflicts": conflicts}
 
 
 async def run_import_collection(job: dict, db_path: str) -> None:
@@ -104,6 +113,10 @@ async def run_import_collection(job: dict, db_path: str) -> None:
     conn = get_connection(db_path)
     try:
         res = await import_collection(conn, relay, settings, config)
+        # The caller only gets a job id, so the per-document outcome (notably which keys were
+        # refused as conflicts) goes on the job row, readable via GET /jobs/{id}.
+        conn.execute("UPDATE jobs SET result = ? WHERE id = ?", (json.dumps(res), job["id"]))
+        conn.commit()
         print(f"[import_collection] {config.get('path')}: {res}", flush=True)
     finally:
         conn.close()

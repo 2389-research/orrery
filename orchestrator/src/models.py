@@ -196,8 +196,36 @@ class CollectionImportRequest(BaseModel):
     path: str = Field(min_length=1)       # unique collection key, e.g. "docsum://<workspace>"
     replace: bool = False                 # soft-delete members missing from this import
     provenance_kind: str | None = None    # silo provenance override (see pipeline/silo.py)
-    domain_path: str | None = None        # set to skip per-document classification
+    domain_path: str | None = Field(default=None, min_length=1)  # set to skip per-doc classification
     documents: list[ImportDocument] = Field(min_length=1)
+
+    @field_validator("kind")
+    @classmethod
+    def _check_kind(cls, v: str) -> str:
+        # Built-in flows own their kinds. Reusing one would let an import pass the
+        # same-kind check in the route and write into (or `replace` away) a repo's,
+        # meridian's, etc. collection.
+        from .pipeline.silo import FLOW_DEFAULT_KIND
+        if v in FLOW_DEFAULT_KIND:
+            raise ValueError(f"kind {v!r} is reserved for a built-in ingest flow")
+        return v
+
+    @field_validator("provenance_kind")
+    @classmethod
+    def _check_provenance(cls, v: str | None) -> str | None:
+        from .pipeline.silo import KINDS
+        if v is not None and v not in KINDS:
+            raise ValueError(f"provenance_kind must be one of {sorted(KINDS)}")
+        return v
+
+    @field_validator("path")
+    @classmethod
+    def _norm_path(cls, v: str) -> str:
+        # The worker keys documents at <path>/<key>; 'x' and 'x/' must be one collection.
+        v = v.rstrip("/")
+        if not v:
+            raise ValueError("path must not be empty")
+        return v
 
     @field_validator("documents")
     @classmethod
@@ -210,13 +238,16 @@ class CollectionImportRequest(BaseModel):
         for d in docs:
             if d.parent is not None and d.parent not in parent:
                 raise ValueError(f"document {d.key!r} has unknown parent {d.parent!r}")
+        acyclic: set[str] = set()   # keys whose chain is known to reach a root: O(n) overall
         for start in parent:
-            seen, k = set(), start
-            while k is not None:
-                if k in seen:
+            path, on_path, k = [], set(), start
+            while k is not None and k not in acyclic:
+                if k in on_path:
                     raise ValueError(f"parent cycle through {k!r}")
-                seen.add(k)
+                on_path.add(k)
+                path.append(k)
                 k = parent[k]
+            acyclic.update(path)
         return docs
 
 

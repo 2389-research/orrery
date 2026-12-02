@@ -135,6 +135,56 @@ async def test_never_adopts_a_document_from_another_collection(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_never_strips_a_second_membership(tmp_path):
+    """A doc in this collection AND another one: on a content change upsert_document drops
+    every membership, so the import must refuse it rather than pull it out of the other."""
+    conn = _db(tmp_path)
+    await import_collection(conn, FakeRelay(), get_settings(), _cfg(TREE))
+    leaf_id = _members(conn)[f"{PATH}/S5.2"]["id"]
+    conn.execute("INSERT INTO collections (id, name, path, root_path) VALUES ('x','x','x','x')")
+    conn.execute("INSERT INTO document_collections (document_id, collection_id, role) VALUES (?, 'x', 'leaf')",
+                 (leaf_id,))
+    conn.commit()
+
+    changed = TREE[:2] + [_d("S5.2", "new body BETA", parent="S5")]
+    res = await import_collection(conn, FakeRelay(), get_settings(), _cfg(changed))
+    assert res["conflicts"] == ["S5.2"]
+    assert conn.execute("SELECT COUNT(*) FROM document_collections WHERE document_id = ? AND collection_id = 'x'",
+                        (leaf_id,)).fetchone()[0] == 1
+
+
+@pytest.mark.asyncio
+async def test_reimport_retypes_unchanged_document(tmp_path):
+    conn = _db(tmp_path)
+    await import_collection(conn, FakeRelay(), get_settings(), _cfg(TREE))
+    retyped = TREE[:2] + [dict(TREE[2], content_type="section_digest")]
+    await import_collection(conn, FakeRelay(), get_settings(), _cfg(retyped))
+    assert _members(conn)[f"{PATH}/S5.2"]["content_type"] == "section_digest"
+
+
+@pytest.mark.asyncio
+async def test_run_records_result_on_the_job(tmp_path):
+    from src.jobs.import_collection import run_import_collection
+    import src.jobs.import_collection as mod
+    conn = _db(tmp_path)
+    conn.execute("INSERT INTO jobs (id, type, target, status, config) VALUES ('j', 'import_collection', 'c', 'running', ?)",
+                 (json.dumps(_cfg(TREE)),))
+    conn.commit()
+    db_path = conn.execute("PRAGMA database_list").fetchone()[2]
+    conn.close()
+
+    orig = mod.Relay.from_settings
+    mod.Relay.from_settings = classmethod(lambda cls, s, **kw: FakeRelay())
+    try:
+        await run_import_collection({"id": "j", "config": json.dumps(_cfg(TREE))}, db_path)
+    finally:
+        mod.Relay.from_settings = orig
+    conn = get_connection(db_path)
+    result = json.loads(conn.execute("SELECT result FROM jobs WHERE id = 'j'").fetchone()[0])
+    assert result["actions"]["created"] == 3 and result["conflicts"] == []
+
+
+@pytest.mark.asyncio
 async def test_reimport_moves_unchanged_document_in_tree(tmp_path):
     """upsert_document skips an unchanged body without touching membership; a re-import
     that only re-parents a document must still land the new parent."""

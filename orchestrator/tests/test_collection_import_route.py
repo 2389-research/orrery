@@ -83,6 +83,42 @@ def test_import_rejects_bad_role_and_empty(test_client):
     assert test_client.post("/collections/import", json=_body(documents=[])).status_code == 422
 
 
+def test_import_rejects_builtin_kinds(test_client, test_store):
+    """A built-in flow's kind would pass the same-kind check against that flow's collection
+    and let an import (with replace) soft-delete a repo's documents."""
+    test_store.collections.create("repo1", "r", "/src/app", "/src/app", kind="git_repo")
+    for kind in ("git_repo", "meridian", "ccvault", "horton", "tracker_run", "pdf"):
+        r = test_client.post("/collections/import", json=_body(kind=kind, path="/src/app", replace=True))
+        assert r.status_code == 422, kind
+
+
+def test_import_rejects_unknown_provenance_kind(test_client):
+    r = test_client.post("/collections/import", json=_body(provenance_kind="made_up"))
+    assert r.status_code == 422
+
+
+def test_reimport_updates_name_and_provenance(test_client, test_store):
+    cid = test_client.post("/collections/import", json=_body()).json()["collection_id"]
+    test_client.post("/collections/import", json=_body(name="Renamed", provenance_kind="agent_report"))
+    row = test_store.conn.execute(
+        "SELECT name, provenance_kind FROM collections WHERE id = ?", (cid,)).fetchone()
+    assert (row[0], row[1]) == ("Renamed", "agent_report")
+    # Omitting provenance_kind on a later import keeps the one already set.
+    test_client.post("/collections/import", json=_body())
+    assert test_store.conn.execute(
+        "SELECT provenance_kind FROM collections WHERE id = ?", (cid,)).fetchone()[0] == "agent_report"
+
+
+def test_trailing_slash_is_the_same_collection(test_client):
+    a = test_client.post("/collections/import", json=_body(path="docsum://ws1")).json()
+    b = test_client.post("/collections/import", json=_body(path="docsum://ws1/")).json()
+    assert a["collection_id"] == b["collection_id"]
+
+
+def test_import_rejects_empty_domain_path(test_client):
+    assert test_client.post("/collections/import", json=_body(domain_path="")).status_code == 422
+
+
 def test_import_rejects_slash_in_key(test_client):
     # source_path is <path>/<key>; a '/' in a key would let one key shadow another's subtree.
     r = test_client.post("/collections/import", json=_body(documents=[_doc("a/b")]))

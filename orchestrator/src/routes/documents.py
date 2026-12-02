@@ -69,7 +69,8 @@ def get_document(document_id: str, include: str | None = None,
     # shows up on the very next read, with no per-doc copy to go stale (task 11a).
     kind = silo_kinds_of(store.conn, [doc.silo_id]).get(doc.silo_id)
     store.close()
-    extra = {"metadata": doc.metadata} if "metadata" in (include or "").split(",") else {}
+    wanted = {s.strip() for s in (include or "").split(",")}
+    extra = {"metadata": doc.metadata} if "metadata" in wanted else {}
     return {
         **extra,
         "id": doc.id, "title": doc.title, "source_path": doc.source_path,
