@@ -266,3 +266,44 @@ def test_raising_session_is_counted_retry_and_loop_continues(monkeypatch, test_d
         assert conn.execute("SELECT COUNT(*) FROM meridian_cursor WHERE collection_id=?", (cid,)).fetchone()[0] == 0
     finally:
         conn.close()
+
+
+class _CountingRelay(_FakeRelay):
+    calls = 0
+
+    async def complete(self, model, max_tokens, messages):
+        _CountingRelay.calls += 1
+        return _Resp("Neutral summary of the work done.")
+
+
+def test_task_segmentation_writes_task_leaves_with_time_and_skips_model_for_tiny(monkeypatch, test_db):
+    """segmentation=task: one leaf per human-prompted task of main; the linked subagent is folded
+    into its parent (no own leaf/group); a tiny task is extractive (no model call); leaves carry
+    occurred_at in created_at format for time slicing."""
+    def u(uid, text, ts):  # human prompt
+        return {"uuid": uid, "agent_id": "main", "inherited": False, "sort_ts": ts, "seq": 1, "type": "user",
+                "raw": {"type": "user", "message": {"role": "user", "content": text}}}
+    recs = [u("p1", "build the parser", "2026-10-01T00:00:00Z"),
+            _rec("m1", "main", "x" * 3000, "2026-10-01T00:00:01Z", "assistant", tool_use_id="tu9"),
+            _rec("s1", "a1", "sub work " * 500, "2026-10-01T00:00:02Z"),
+            u("p2", "can it be private?", "2026-10-02T09:00:00Z"),
+            _rec("m2", "main", "Yes, it can.", "2026-10-02T09:00:05Z", "assistant")]
+    cid, job = _setup(monkeypatch, test_db, _fake_fetch([MAIN, SUB], recs), relay=_CountingRelay)
+    cfg = json.loads(job["config"]); cfg["segmentation"] = "task"; job["config"] = json.dumps(cfg)
+    _CountingRelay.calls = 0
+    asyncio.run(mod.run_ingest_meridian(job, test_db))
+    conn = get_connection(test_db)
+    try:
+        leaves = conn.execute("SELECT d.title, d.content, d.metadata FROM documents d JOIN document_collections dc "
+                              "ON dc.document_id=d.id WHERE dc.role='leaf' ORDER BY d.title").fetchall()
+        assert [t for t, _, _ in leaves] == [t for t, _, _ in leaves if "· task " in t] and len(leaves) == 2
+        metas = [json.loads(m) for _, _, m in leaves]
+        assert [m["occurred_at"] for m in metas] == ["2026-10-01 00:00:00", "2026-10-02 09:00:00"]
+        tiny = next(c for (_, c, _), m in zip(leaves, metas) if m["unit"] == "extractive")
+        assert "can it be private?" in tiny and "Yes, it can." in tiny
+        assert "a1" not in _agent_docs(test_db)          # subagent folded into parent
+        # 1 task summary + 1 rollup (session and main-agent rollups share children -> memoized);
+        # no call for the tiny task
+        assert _CountingRelay.calls == 2
+    finally:
+        conn.close()

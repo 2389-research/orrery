@@ -54,6 +54,12 @@ def parse_slice(params: dict) -> "Slice | None":
     return s if any([s.since, s.until, s.domains, s.collections, s.silo, s.kind]) else None
 
 
+# json_valid guard: json_extract raises on malformed text, which would fail the whole query
+# instead of falling back to created_at for that row.
+_DOC_TIME = ("COALESCE(CASE WHEN json_valid(d.metadata) THEN json_extract(d.metadata, '$.occurred_at') END, "
+             "d.created_at)")
+
+
 def _slice_facets(slc: "Slice") -> tuple[list[str], list[str], list]:
     """(joins, clauses, params) over `documents d` — the ONE place the facet predicate is
     built, shared by the chunk-level and document-level resolvers.
@@ -64,11 +70,13 @@ def _slice_facets(slc: "Slice") -> tuple[list[str], list[str], list]:
         params.append(slc.until)
     else:
         clauses.append("d.invalid_at IS NULL")
+    # A document's time is when its content HAPPENED if the ingest recorded it
+    # (metadata.occurred_at, same text format as created_at), else when it was ingested.
     if slc.since:
-        clauses.append("d.created_at >= ?")
+        clauses.append(f"{_DOC_TIME} >= ?")
         params.append(slc.since)
     if slc.until:
-        clauses.append("d.created_at < ?")
+        clauses.append(f"{_DOC_TIME} < ?")
         params.append(slc.until)
     if slc.silo:
         if slc.silo == "none":

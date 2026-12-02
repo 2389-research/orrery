@@ -2,6 +2,7 @@
 # ABOUTME: stdlib only; `fetch` is injectable so every function is testable without a network.
 
 import hashlib
+import re
 import json
 import urllib.parse
 import urllib.request
@@ -106,7 +107,11 @@ def _blocks_text(role: str, content) -> list[str]:
 
 def _record_text(rec: dict) -> str:
     """Readable text of one record from its `raw` transcript line (fallback: `content`)."""
+    if rec.get("kind") == "parse_error":
+        return ""  # a line meridian stored as-is because it wasn't JSON: not readable work
     raw = rec.get("raw")
+    if isinstance(raw, dict) and raw.get("isMeta"):
+        return ""  # harness-injected context (Claude meta lines, Codex environment_context), not work
     if isinstance(raw, dict):
         msg = raw.get("message")
         if isinstance(msg, dict):
@@ -174,3 +179,153 @@ def iter_agent_segments(records: list[dict], agents: list[dict], target_chars: i
                 "content_hash": hashlib.sha256(text.encode()).hexdigest(),
             })
     return segments
+
+
+# --- Task-level units (experiment: segmentation="task") ----------------------------------------
+# One unit per human-prompted TASK of a root agent (prompt -> work until the next prompt), instead
+# of a fixed ~3k-char run. Throwaway prompts ("yes", "continue") fold into the task before them;
+# a task over `phase_chars` splits into ordered phases; a tiny task gets an extractive summary
+# (prompt + final reply, no model call). Subagents LINKED to a parent are not units: the parent's
+# own records already carry the spawn brief and the returned result, and the full transcript stays
+# in meridian for drill-down. Unlinked agents (no resolvable parent) are roots and get units.
+
+_THROWAWAY = re.compile(
+    r"^\s*(y|yes|yep|yeah|ok|okay|k|sure|go|go ahead|continue|proceed|do it|sounds good|lgtm|"
+    r"please do|yes please|ok go|ok do it|yes go ahead|sure go ahead|great|thanks|thank you|\d)[.!?, ]*$",
+    re.I)
+_NOT_PROMPT_PREFIX = ("<command-", "<local-command", "<task-notification", "<system-reminder",
+                      "<environment_context", "<user_instructions", "Caveat:")
+
+
+def _prompt_text(rec: dict) -> str | None:
+    """The human prompt text if this record is a human prompt, else None."""
+    raw = rec.get("raw")
+    if not isinstance(raw, dict) or raw.get("type") != "user" or raw.get("isMeta") \
+            or raw.get("isCompactSummary"):
+        return None
+    msg = raw.get("message")
+    content = msg.get("content") if isinstance(msg, dict) else None
+    if isinstance(content, list):
+        if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+            return None
+        content = " ".join(b.get("text", "") for b in content
+                           if isinstance(b, dict) and b.get("type") == "text")
+    if not isinstance(content, str) or not content.strip():
+        return None
+    if content.lstrip().startswith(_NOT_PROMPT_PREFIX):
+        return None
+    return content.strip()
+
+
+def _created_at_fmt(ts) -> str | None:
+    """ISO-8601 -> 'YYYY-MM-DD HH:MM:SS' (UTC), the format of documents.created_at, so a
+    metadata `occurred_at` compares correctly as text in slice filters."""
+    if not ts:
+        return None
+    from datetime import datetime, timezone
+    try:
+        dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _last_reply(recs: list[dict]) -> str:
+    for r in reversed(recs):
+        raw = r.get("raw")
+        msg = raw.get("message") if isinstance(raw, dict) else None
+        if isinstance(raw, dict) and raw.get("type") == "assistant" and isinstance(msg, dict):
+            c = msg.get("content")
+            texts = [b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text"] \
+                if isinstance(c, list) else [c] if isinstance(c, str) else []
+            t = " ".join(x for x in texts if x).strip()
+            if t:
+                return t
+    return ""
+
+
+def _clip(s: str, n: int) -> str:
+    s = " ".join((s or "").split())
+    return s if len(s) <= n else s[:n] + "…"
+
+
+def iter_task_units(records: list[dict], agents: list[dict], linked: set | None = None,
+                    phase_chars: int = 12000, tiny_chars: int = 2500) -> list[dict]:
+    """Task/phase units for every ROOT agent (not in `linked`). Same keys as
+    iter_agent_segments (agent_id, agent_type, parent_tool_use_id, spawn_depth, seq, text,
+    content_hash) plus task, phase, prompt, occurred_at, ended_at, extractive."""
+    linked = linked or set()
+    by_agent = {a["agent_id"]: a for a in agents}
+    streams: dict[str, list[dict]] = {}
+    for r in records:
+        streams.setdefault(r.get("agent_id") or "main", []).append(r)
+    order = [a["agent_id"] for a in agents] + [k for k in streams if k not in by_agent]
+
+    units = []
+    for aid in order:
+        recs = streams.get(aid)
+        if not recs or aid in linked:
+            continue
+        recs = sorted(recs, key=lambda r: (r.get("sort_ts") or r.get("timestamp") or "", r.get("seq") or 0))
+        meta = by_agent.get(aid, {})
+
+        tasks: list[dict] = []
+        for r in recs:
+            p = _prompt_text(r)
+            if p is not None and not (tasks and _THROWAWAY.match(p)):
+                tasks.append({"prompt": p, "recs": [r]})
+            elif tasks:
+                tasks[-1]["recs"].append(r)
+            else:
+                tasks.append({"prompt": None, "recs": [r]})  # preamble before any prompt
+
+        seq = 0
+        for ti, t in enumerate(tasks):
+            pieces = [(r, _record_text(r)) for r in t["recs"]]
+            pieces = [(r, x) for r, x in pieces if x]
+            # One record bigger than a phase (a long assistant message) is split into
+            # phase-sized fragments, so nothing falls past the summarizer's input cap.
+            # Fragments are a little under a phase so a short neighbour (the prompt) still fits.
+            frag = max(phase_chars - 1000, phase_chars // 2)
+            pieces = [(r, x[i:i + frag]) for r, x in pieces for i in range(0, len(x), frag)]
+            if not pieces:
+                continue
+            phases, cur, size = [], [], 0
+            for r, x in pieces:
+                if cur and size + len(x) > phase_chars:
+                    phases.append(cur)
+                    cur, size = [], 0
+                cur.append((r, x))
+                size += len(x)
+            if cur:
+                phases.append(cur)
+            total = sum(len(x) for _, x in pieces)
+            for pi, ph in enumerate(phases):
+                text = "\n\n".join(x for _, x in ph)
+                ts = [r.get("sort_ts") or r.get("timestamp") for r, _ in ph]
+                ts = [x for x in ts if x]
+                extractive = None
+                if total < tiny_chars and len(phases) == 1:
+                    reply = _last_reply(t["recs"])
+                    extractive = (f"Asked: {_clip(t['prompt'] or '(no prompt)', 400)}\n"
+                                  f"Agent: {_clip(reply, 600)}" if reply else
+                                  f"Asked: {_clip(t['prompt'] or '(no prompt)', 400)}")
+                units.append({
+                    "agent_id": aid,
+                    "agent_type": meta.get("agent_type"),
+                    "parent_tool_use_id": meta.get("parent_tool_use_id"),
+                    "spawn_depth": _depth(aid, by_agent),
+                    "seq": seq, "task": ti, "phase": pi,
+                    "prompt": t["prompt"],
+                    "occurred_at": _created_at_fmt(ts[0]) if ts else None,
+                    "ended_at": _created_at_fmt(ts[-1]) if ts else None,
+                    "text": text,
+                    "extractive": extractive,
+                    # The prompt frames the summary, so it is part of what a reused summary
+                    # must match (two tasks with an identical later phase are not the same unit).
+                    "content_hash": hashlib.sha256(((t["prompt"] or "") + "\x00" + text).encode()).hexdigest(),
+                })
+                seq += 1
+    return units

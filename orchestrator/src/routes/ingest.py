@@ -833,6 +833,7 @@ async def ingest_meridian(request: MeridianIngestRequest, auth: AuthStore = Depe
                 "collection_id": collection_id,
                 "spec_id": spec_id,
                 "server_url": request.server_url,
+                "segmentation": request.segmentation,
             })
         except Exception:
             # Only undo what this request created, so the request is retryable.
