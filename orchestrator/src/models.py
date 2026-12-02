@@ -1,5 +1,6 @@
 from urllib.parse import urlparse
 
+from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 from datetime import datetime
 
@@ -164,6 +165,9 @@ class MeridianIngestRequest(BaseModel):
     """Ingest Claude Code sessions from a meridian server into a noosphere (workspace)."""
     server_url: str = "http://localhost:8080"
     name: str = "Code Sessions"
+    # "segment" = fixed ~3k-char runs (default); "task" = one unit per human-prompted task
+    # (experiment), linked subagents folded into their parent.
+    segmentation: Literal["segment", "task"] = "segment"
 
     @field_validator("server_url")
     @classmethod
