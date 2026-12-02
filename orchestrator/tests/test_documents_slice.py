@@ -76,3 +76,13 @@ def test_time_slice_uses_metadata_occurred_at_over_ingest_time(test_client, test
     c.commit()
     ids = {d["id"] for d in test_client.get("/documents?window=1w").json()["documents"]}
     assert ids == {"recent_work", "plain"}
+
+
+def test_malformed_metadata_falls_back_to_created_at(test_client, test_store):
+    c = test_store.conn
+    c.execute("INSERT INTO documents (id,title,created_at,metadata) VALUES (?,?,?,?)",
+              ("broken", "b", _ts(1), "{not json"))
+    c.commit()
+    r = test_client.get("/documents?window=1w")
+    assert r.status_code == 200
+    assert "broken" in {d["id"] for d in r.json()["documents"]}

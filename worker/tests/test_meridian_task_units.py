@@ -88,3 +88,19 @@ def test_meta_and_command_lines_are_not_prompts_and_meta_not_rendered():
 def test_parse_error_records_render_as_nothing():
     rec = {"uuid": None, "agent_id": "main", "kind": "parse_error", "raw": "not json at all"}
     assert _record_text(rec) == ""
+
+
+def test_oversized_record_is_split_across_phases():
+    recs = [_prompt("p1", "write it", "2026-11-30T10:00:00Z"),
+            _say("a1", "q" * 30000, "2026-11-30T10:01:00Z")]
+    units = iter_task_units(recs, [MAIN], phase_chars=12000)
+    assert len(units) == 3
+    assert sum(u["text"].count("q") for u in units) == 30000
+
+
+def test_same_later_phase_under_different_prompts_hashes_differently():
+    body = [_say("a1", "x" * 3000, "2026-11-30T10:01:00Z"), _say("a2", "y" * 3000, "2026-11-30T10:02:00Z")]
+    t1 = iter_task_units([_prompt("p1", "task one", "2026-11-30T10:00:00Z")] + body, [MAIN], phase_chars=4000)
+    t2 = iter_task_units([_prompt("p1", "task two", "2026-11-30T10:00:00Z")] + body, [MAIN], phase_chars=4000)
+    assert t1[1]["text"] == t2[1]["text"]           # the later phase carries no prompt text
+    assert t1[1]["content_hash"] != t2[1]["content_hash"]

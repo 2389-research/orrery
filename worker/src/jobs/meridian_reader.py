@@ -285,6 +285,11 @@ def iter_task_units(records: list[dict], agents: list[dict], linked: set | None 
         for ti, t in enumerate(tasks):
             pieces = [(r, _record_text(r)) for r in t["recs"]]
             pieces = [(r, x) for r, x in pieces if x]
+            # One record bigger than a phase (a long assistant message) is split into
+            # phase-sized fragments, so nothing falls past the summarizer's input cap.
+            # Fragments are a little under a phase so a short neighbour (the prompt) still fits.
+            frag = max(phase_chars - 1000, phase_chars // 2)
+            pieces = [(r, x[i:i + frag]) for r, x in pieces for i in range(0, len(x), frag)]
             if not pieces:
                 continue
             phases, cur, size = [], [], 0
@@ -318,7 +323,9 @@ def iter_task_units(records: list[dict], agents: list[dict], linked: set | None 
                     "ended_at": _created_at_fmt(ts[-1]) if ts else None,
                     "text": text,
                     "extractive": extractive,
-                    "content_hash": hashlib.sha256(text.encode()).hexdigest(),
+                    # The prompt frames the summary, so it is part of what a reused summary
+                    # must match (two tasks with an identical later phase are not the same unit).
+                    "content_hash": hashlib.sha256(((t["prompt"] or "") + "\x00" + text).encode()).hexdigest(),
                 })
                 seq += 1
     return units

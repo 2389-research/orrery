@@ -54,7 +54,10 @@ def parse_slice(params: dict) -> "Slice | None":
     return s if any([s.since, s.until, s.domains, s.collections, s.silo, s.kind]) else None
 
 
-_DOC_TIME = "COALESCE(json_extract(d.metadata, '$.occurred_at'), d.created_at)"
+# json_valid guard: json_extract raises on malformed text, which would fail the whole query
+# instead of falling back to created_at for that row.
+_DOC_TIME = ("COALESCE(CASE WHEN json_valid(d.metadata) THEN json_extract(d.metadata, '$.occurred_at') END, "
+             "d.created_at)")
 
 
 def _slice_facets(slc: "Slice") -> tuple[list[str], list[str], list]:
