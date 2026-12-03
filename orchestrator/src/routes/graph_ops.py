@@ -142,7 +142,8 @@ def _get_adjacency(conn, entity_ids: list[str], sliced: bool = False) -> dict[st
 @router.get("/neighborhood/{entity_id_or_name}")
 async def get_neighborhood(
     entity_id_or_name: str | None = None,
-    name: str | None = Query(None, description="Entity id or name; prefer this over the path form."),
+    name: str | None = Query(None, description="Entity id or name; prefer this over the path form. "
+                             "Required on the query form (one of `name` / `entity_id_or_name`)."),
     depth: int = Query(1, ge=1, le=3),
     max_nodes: int = Query(30, ge=1, le=100),
     auth: AuthStore = Depends(get_auth_store),
@@ -259,8 +260,10 @@ async def get_neighborhood(
 async def get_shared_context(
     entity_a: str | None = None,
     entity_b: str | None = None,
-    a: str | None = Query(None, description="First entity id or name; prefer this."),
-    b: str | None = Query(None, description="Second entity id or name; prefer this."),
+    a: str | None = Query(None, description="First entity id or name; prefer this. "
+                          "Required on the query form (one of `a` / `entity_a`)."),
+    b: str | None = Query(None, description="Second entity id or name; prefer this. "
+                          "Required on the query form (one of `b` / `entity_b`)."),
     auth: AuthStore = Depends(get_auth_store),
     qid: str = Depends(query_id),
     since: str | None = None, until: str | None = None, as_of: str | None = None,
@@ -381,8 +384,10 @@ async def get_shared_context(
 async def find_paths(
     entity_a: str | None = None,
     entity_b: str | None = None,
-    a: str | None = Query(None, description="First entity id or name; prefer this."),
-    b: str | None = Query(None, description="Second entity id or name; prefer this."),
+    a: str | None = Query(None, description="First entity id or name; prefer this. "
+                          "Required on the query form (one of `a` / `entity_a`)."),
+    b: str | None = Query(None, description="Second entity id or name; prefer this. "
+                          "Required on the query form (one of `b` / `entity_b`)."),
     max_depth: int = Query(4, ge=1, le=6),
     auth: AuthStore = Depends(get_auth_store),
     qid: str = Depends(query_id),
