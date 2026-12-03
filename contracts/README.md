@@ -12,6 +12,9 @@ it generates its API types from `openapi.json` and renders `graph_v5_sample.json
 | `graph_v5_sample.json` | The same payload with positions, so a client can draw it | the same test checks it equals the golden apart from positions |
 
 Changing the API or the graph payload therefore shows up as a diff here in the same PR.
+The one exception is layout positions (`layout.positions`). They are UMAP output that varies
+by build, so the golden leaves them out, and the sample is only checked for having every
+collection positioned. A change that moves or drops a domain's position needs no diff.
 Regenerate deliberately and review the diff:
 
 ```bash
