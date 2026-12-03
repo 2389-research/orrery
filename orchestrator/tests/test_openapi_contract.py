@@ -27,18 +27,22 @@ _RENDER = ("import json, sys; from src.main import app; "
            "sys.stdout.write(json.dumps(app.openapi(), indent=1, sort_keys=True) + '\\n')")
 
 
-def _render() -> str:
+def _render() -> bytes:
     orchestrator = pathlib.Path(__file__).resolve().parents[1]
-    return subprocess.run([sys.executable, "-c", _RENDER], cwd=orchestrator, check=True,
-                          capture_output=True, text=True).stdout
+    proc = subprocess.run([sys.executable, "-c", _RENDER], cwd=orchestrator,
+                          capture_output=True, text=True)
+    if proc.returncode != 0:
+        pytest.fail(f"rendering the OpenAPI schema failed:\n{proc.stderr}")
+    # Bytes, not text: read_text() would fold CRLF into LF and hide a re-encoded file.
+    return proc.stdout.encode("utf-8")
 
 
 def test_published_openapi_matches_the_app():
     current = _render()
     if os.environ.get("UPDATE_OPENAPI"):
-        OPENAPI.write_text(current)
+        OPENAPI.write_bytes(current)
         pytest.skip(f"regenerated {OPENAPI} — review the diff")
     assert OPENAPI.exists(), f"{OPENAPI} is missing; regenerate with UPDATE_OPENAPI=1"
-    assert OPENAPI.read_text() == current, (
+    assert OPENAPI.read_bytes() == current, (
         "the API changed but contracts/openapi.json did not; regenerate with "
         "UPDATE_OPENAPI=1 pytest tests/test_openapi_contract.py")

@@ -135,8 +135,10 @@ def test_published_sample_matches_the_golden():
     assert _golden_view(sample) == json.loads(GOLDEN.read_text()), (
         "contracts/graph_v5_sample.json is stale; regenerate with UPDATE_GRAPH_GOLDEN=1")
     positions = sample["layout"]["positions"]
-    collections = {n["id"] for n in sample["nodes"] if n["type"] == "collection"}
-    assert positions and collections <= set(positions)
+    anchors = ({n["id"] for n in sample["nodes"] if n["type"] == "collection"}
+               | {d["path"] for d in sample["taxonomy"]})
+    assert anchors and anchors <= set(positions), (
+        f"sample is missing positions for {sorted(anchors - set(positions))}")
 
 
 def test_every_node_that_needs_a_position_has_one(test_store):
