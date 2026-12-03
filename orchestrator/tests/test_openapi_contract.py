@@ -10,18 +10,27 @@ regenerated with
 and the diff lands in the same PR, where a reviewer can see the contract changed.
 """
 
-import json
 import os
 import pathlib
+import subprocess
+import sys
 
 import pytest
 
 OPENAPI = pathlib.Path(__file__).resolve().parents[2] / "contracts" / "openapi.json"
 
 
+# Rendered in a fresh interpreter: other test modules register throwaway routes on the
+# shared `app` at import time (e.g. test_query_id_middleware's /_qidtest_file), and those
+# must not leak into the published contract.
+_RENDER = ("import json, sys; from src.main import app; "
+           "sys.stdout.write(json.dumps(app.openapi(), indent=1, sort_keys=True) + '\\n')")
+
+
 def _render() -> str:
-    from src.main import app
-    return json.dumps(app.openapi(), indent=1, sort_keys=True) + "\n"
+    orchestrator = pathlib.Path(__file__).resolve().parents[1]
+    return subprocess.run([sys.executable, "-c", _RENDER], cwd=orchestrator, check=True,
+                          capture_output=True, text=True).stdout
 
 
 def test_published_openapi_matches_the_app():
