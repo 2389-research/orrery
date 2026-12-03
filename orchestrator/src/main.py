@@ -126,6 +126,29 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Orrery", lifespan=lifespan)
 
 
+def _openapi_with_optional_bearer():
+    """FastAPI's schema, with the bearer token marked optional.
+
+    `auth._bearer_scheme` is `HTTPBearer(auto_error=False)`: a request without a token is
+    served (local mode resolves it to DEV_USER). FastAPI still lists the bearer as a hard
+    requirement, so a client that enforces the published contract (contracts/openapi.json)
+    would refuse a valid local call. Adding the empty requirement `{}` says "token or
+    none". Schema only; access checks are unchanged.
+    """
+    if app.openapi_schema is None:
+        schema = FastAPI.openapi(app)
+        for item in schema.get("paths", {}).values():
+            for op in item.values():
+                sec = op.get("security") if isinstance(op, dict) else None
+                if sec and any("HTTPBearer" in r for r in sec) and {} not in sec:
+                    sec.append({})
+        app.openapi_schema = schema
+    return app.openapi_schema
+
+
+app.openapi = _openapi_with_optional_bearer
+
+
 # ── Query correlation id (issue #93; owned by the API, not any one client) ─────
 # Every request mints a `query_id`, stashed on request.state and returned in the `X-Query-Id`
 # header. The capture-relevant READ routes (search / entity / graph reads / document reads)

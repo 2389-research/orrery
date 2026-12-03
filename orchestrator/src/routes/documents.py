@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Depends
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse, Response
 from ..dependencies import get_auth_store, require_writable, AuthStore, query_id
 from ..repositories.factory import get_store
 from ..pipeline.slice import ensure_slice_doc_temp_table
@@ -106,7 +106,18 @@ def delete_document(document_id: str, auth: AuthStore = Depends(require_writable
     return {"deleted": True, "entities_removed": result.get("entities_removed", [])}
 
 
-@router.get("/documents/{document_id}/file")
+@router.get(
+    "/documents/{document_id}/file",
+    response_class=Response,
+    # Schema only: the body is the stored file. Text (and extracted PDF/DOCX text) as
+    # text/plain, notebooks as application/json, images as their image type.
+    responses={200: {"description": "The document's file", "content": {
+        "text/plain": {"schema": {"type": "string"}},
+        "application/json": {"schema": {"type": "object"}},
+        **{t: {"schema": {"type": "string", "format": "binary"}}
+           for t in sorted(set(MEDIA_TYPES.values()))},
+    }}},
+)
 def serve_document_file(document_id: str, auth: AuthStore = Depends(get_auth_store)):
     store = auth.store
     doc = store.documents.get(document_id)

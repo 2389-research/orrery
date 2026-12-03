@@ -895,7 +895,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Accept Invite"
    }
@@ -917,7 +918,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Provision User"
    }
@@ -976,7 +978,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Import Collection"
    }
@@ -1045,7 +1048,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Get Collection Structure"
    }
@@ -1114,7 +1118,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Get Collection Summary"
    }
@@ -1174,7 +1179,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Backfill Commentary"
    }
@@ -1242,7 +1248,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Get Commentary"
    }
@@ -1291,7 +1298,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "List Corrections"
    }
@@ -1340,7 +1348,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Trigger Judge"
    }
@@ -1399,7 +1408,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Propose"
    }
@@ -1466,7 +1476,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Review"
    }
@@ -1516,7 +1527,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Trigger Subdomain Discovery"
    }
@@ -1692,7 +1704,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "List Documents"
    }
@@ -1750,7 +1763,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Delete Document"
    },
@@ -1823,7 +1837,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Get Document"
    }
@@ -1862,10 +1877,41 @@
      "200": {
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {
+         "type": "object"
+        }
+       },
+       "image/gif": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
+       },
+       "image/jpeg": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
+       },
+       "image/png": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
+       },
+       "image/webp": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
+       },
+       "text/plain": {
+        "schema": {
+         "type": "string"
+        }
        }
       },
-      "description": "Successful Response"
+      "description": "The document's file"
      },
      "422": {
       "content": {
@@ -1881,7 +1927,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Serve Document File"
    }
@@ -1940,7 +1987,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Get Document Reader"
    }
@@ -1989,7 +2037,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "List Domains"
    }
@@ -2049,7 +2098,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Enrich Stretches"
    }
@@ -2246,7 +2296,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "List Entities"
    }
@@ -2400,7 +2451,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Get Entity"
    }
@@ -2564,7 +2616,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Get Cooccurrences"
    }
@@ -2728,7 +2781,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Get Star Graph"
    }
@@ -2834,7 +2888,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Export Graph Json"
    }
@@ -2920,11 +2975,14 @@
     "responses": {
      "200": {
       "content": {
-       "application/json": {
-        "schema": {}
+       "application/zip": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
        }
       },
-      "description": "Successful Response"
+      "description": "A zip of the self-contained galaxy (index.html + data)"
      },
      "422": {
       "content": {
@@ -2940,7 +2998,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Export Html"
    }
@@ -2990,7 +3049,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Export Info"
    }
@@ -3168,7 +3228,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Get Graph Data"
    }
@@ -3323,7 +3384,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Explore Domain"
    }
@@ -3488,7 +3550,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Domain Neighbours Route"
    }
@@ -3515,7 +3578,7 @@
       }
      },
      {
-      "description": "Entity id or name; prefer this over the path form.",
+      "description": "Entity id or name; prefer this over the path form. Required on the query form (one of `name` / `entity_id_or_name`).",
       "in": "query",
       "name": "name",
       "required": false,
@@ -3528,7 +3591,7 @@
          "type": "null"
         }
        ],
-       "description": "Entity id or name; prefer this over the path form.",
+       "description": "Entity id or name; prefer this over the path form. Required on the query form (one of `name` / `entity_id_or_name`).",
        "title": "Name"
       }
      },
@@ -3692,7 +3755,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Neighborhood By Query"
    }
@@ -3719,7 +3783,7 @@
       }
      },
      {
-      "description": "Entity id or name; prefer this over the path form.",
+      "description": "Entity id or name; prefer this over the path form. Required on the query form (one of `name` / `entity_id_or_name`).",
       "in": "query",
       "name": "name",
       "required": false,
@@ -3732,7 +3796,7 @@
          "type": "null"
         }
        ],
-       "description": "Entity id or name; prefer this over the path form.",
+       "description": "Entity id or name; prefer this over the path form. Required on the query form (one of `name` / `entity_id_or_name`).",
        "title": "Name"
       }
      },
@@ -3896,7 +3960,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Get Neighborhood"
    }
@@ -3939,7 +4004,7 @@
       }
      },
      {
-      "description": "First entity id or name; prefer this.",
+      "description": "First entity id or name; prefer this. Required on the query form (one of `a` / `entity_a`).",
       "in": "query",
       "name": "a",
       "required": false,
@@ -3952,12 +4017,12 @@
          "type": "null"
         }
        ],
-       "description": "First entity id or name; prefer this.",
+       "description": "First entity id or name; prefer this. Required on the query form (one of `a` / `entity_a`).",
        "title": "A"
       }
      },
      {
-      "description": "Second entity id or name; prefer this.",
+      "description": "Second entity id or name; prefer this. Required on the query form (one of `b` / `entity_b`).",
       "in": "query",
       "name": "b",
       "required": false,
@@ -3970,7 +4035,7 @@
          "type": "null"
         }
        ],
-       "description": "Second entity id or name; prefer this.",
+       "description": "Second entity id or name; prefer this. Required on the query form (one of `b` / `entity_b`).",
        "title": "B"
       }
      },
@@ -4122,7 +4187,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Paths By Query"
    }
@@ -4165,7 +4231,7 @@
       }
      },
      {
-      "description": "First entity id or name; prefer this.",
+      "description": "First entity id or name; prefer this. Required on the query form (one of `a` / `entity_a`).",
       "in": "query",
       "name": "a",
       "required": false,
@@ -4178,12 +4244,12 @@
          "type": "null"
         }
        ],
-       "description": "First entity id or name; prefer this.",
+       "description": "First entity id or name; prefer this. Required on the query form (one of `a` / `entity_a`).",
        "title": "A"
       }
      },
      {
-      "description": "Second entity id or name; prefer this.",
+      "description": "Second entity id or name; prefer this. Required on the query form (one of `b` / `entity_b`).",
       "in": "query",
       "name": "b",
       "required": false,
@@ -4196,7 +4262,7 @@
          "type": "null"
         }
        ],
-       "description": "Second entity id or name; prefer this.",
+       "description": "Second entity id or name; prefer this. Required on the query form (one of `b` / `entity_b`).",
        "title": "B"
       }
      },
@@ -4348,7 +4414,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Find Paths"
    }
@@ -4391,7 +4458,7 @@
       }
      },
      {
-      "description": "First entity id or name; prefer this.",
+      "description": "First entity id or name; prefer this. Required on the query form (one of `a` / `entity_a`).",
       "in": "query",
       "name": "a",
       "required": false,
@@ -4404,12 +4471,12 @@
          "type": "null"
         }
        ],
-       "description": "First entity id or name; prefer this.",
+       "description": "First entity id or name; prefer this. Required on the query form (one of `a` / `entity_a`).",
        "title": "A"
       }
      },
      {
-      "description": "Second entity id or name; prefer this.",
+      "description": "Second entity id or name; prefer this. Required on the query form (one of `b` / `entity_b`).",
       "in": "query",
       "name": "b",
       "required": false,
@@ -4422,7 +4489,7 @@
          "type": "null"
         }
        ],
-       "description": "Second entity id or name; prefer this.",
+       "description": "Second entity id or name; prefer this. Required on the query form (one of `b` / `entity_b`).",
        "title": "B"
       }
      },
@@ -4562,7 +4629,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Shared Context By Query"
    }
@@ -4605,7 +4673,7 @@
       }
      },
      {
-      "description": "First entity id or name; prefer this.",
+      "description": "First entity id or name; prefer this. Required on the query form (one of `a` / `entity_a`).",
       "in": "query",
       "name": "a",
       "required": false,
@@ -4618,12 +4686,12 @@
          "type": "null"
         }
        ],
-       "description": "First entity id or name; prefer this.",
+       "description": "First entity id or name; prefer this. Required on the query form (one of `a` / `entity_a`).",
        "title": "A"
       }
      },
      {
-      "description": "Second entity id or name; prefer this.",
+      "description": "Second entity id or name; prefer this. Required on the query form (one of `b` / `entity_b`).",
       "in": "query",
       "name": "b",
       "required": false,
@@ -4636,7 +4704,7 @@
          "type": "null"
         }
        ],
-       "description": "Second entity id or name; prefer this.",
+       "description": "Second entity id or name; prefer this. Required on the query form (one of `b` / `entity_b`).",
        "title": "B"
       }
      },
@@ -4776,7 +4844,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Get Shared Context"
    }
@@ -4934,7 +5003,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Get Subgraph"
    }
@@ -4989,11 +5059,32 @@
     "responses": {
      "200": {
       "content": {
-       "application/json": {
-        "schema": {}
+       "image/gif": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
+       },
+       "image/jpeg": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
+       },
+       "image/png": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
+       },
+       "image/webp": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
        }
       },
-      "description": "Successful Response"
+      "description": "The image file"
      },
      "422": {
       "content": {
@@ -5009,7 +5100,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Serve Image"
    }
@@ -5048,11 +5140,32 @@
     "responses": {
      "200": {
       "content": {
-       "application/json": {
-        "schema": {}
+       "image/gif": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
+       },
+       "image/jpeg": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
+       },
+       "image/png": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
+       },
+       "image/webp": {
+        "schema": {
+         "format": "binary",
+         "type": "string"
+        }
        }
       },
-      "description": "Successful Response"
+      "description": "The image file"
      },
      "422": {
       "content": {
@@ -5068,7 +5181,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Serve Thumbnail"
    }
@@ -5129,7 +5243,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Ingest File"
    }
@@ -5189,7 +5304,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Ingest Ccvault"
    }
@@ -5248,7 +5364,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Ingest Directory"
    }
@@ -5308,7 +5425,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Ingest Horton"
    }
@@ -5368,7 +5486,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Ingest Meridian"
    }
@@ -5428,7 +5547,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Backfill Meridian Work Units"
    }
@@ -5488,7 +5608,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Ingest Pdf"
    }
@@ -5548,7 +5669,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Ingest Repo"
    }
@@ -5610,7 +5732,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Ingest Text"
    }
@@ -5670,7 +5793,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Ingest Tracker Runs"
    }
@@ -5691,7 +5815,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "List Invites"
    },
@@ -5730,7 +5855,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Create Invite"
    }
@@ -5772,7 +5898,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Revoke Invite"
    }
@@ -5837,7 +5964,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "List Jobs"
    }
@@ -5896,7 +6024,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Get Job"
    }
@@ -5954,7 +6083,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Get Job Iterations"
    }
@@ -6003,7 +6133,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Trigger Normalization"
    }
@@ -6053,7 +6184,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Connect Within Kind"
    }
@@ -6102,7 +6234,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Review Queue"
    }
@@ -6170,7 +6303,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Resolve Review Item"
    }
@@ -6219,7 +6353,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Normalization Summary"
    }
@@ -6269,7 +6404,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Reclassify All"
    }
@@ -6454,7 +6590,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Search Query"
    }
@@ -6504,7 +6641,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Backfill Image Embeddings"
    }
@@ -6554,7 +6692,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Rebuild Search Index"
    }
@@ -6615,7 +6754,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Trigger General Simmer"
    }
@@ -6685,7 +6825,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Trigger Domain Simmer"
    }
@@ -6744,7 +6885,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Trigger Domain Image Simmer"
    }
@@ -6795,7 +6937,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Get Stats"
    }
@@ -6929,7 +7072,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Get Stretches"
    }
@@ -6971,7 +7115,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Create View"
    }
@@ -7020,7 +7165,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "List Watched Sources"
    },
@@ -7077,7 +7223,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Create Watched Source"
    }
@@ -7137,7 +7284,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Scan Due Sources"
    }
@@ -7205,7 +7353,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Patch Watched Source"
    }
@@ -7264,7 +7413,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Scan Watched Source"
    }
@@ -7286,7 +7436,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "List Workspaces"
    },
@@ -7325,7 +7476,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Create Workspace"
    }
@@ -7368,7 +7520,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Archive Workspace"
    },
@@ -7418,7 +7571,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Rename Workspace"
    }
@@ -7486,7 +7640,8 @@
     "security": [
      {
       "HTTPBearer": []
-     }
+     },
+     {}
     ],
     "summary": "Set Workspace Summarization"
    }
