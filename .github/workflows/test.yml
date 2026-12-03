@@ -31,10 +31,15 @@ jobs:
       - name: Install uv
         run: pip install uv
 
+      # Constrained to orchestrator/uv.lock so CI resolves the same FastAPI/pydantic as
+      # dev: contracts/openapi.json is compared byte-for-byte, and a newer FastAPI
+      # rendering the schema differently would fail it with no real API change.
       - name: Install orrery-relay + orchestrator
         run: |
-          uv pip install --system -e packages/orrery-relay
-          uv pip install --system -e orchestrator
+          uv export --project orchestrator --frozen --no-hashes --no-dev \
+            --no-emit-project --no-emit-package orrery-relay -o /tmp/orchestrator-constraints.txt
+          uv pip install --system -e packages/orrery-relay -c /tmp/orchestrator-constraints.txt
+          uv pip install --system -e orchestrator -c /tmp/orchestrator-constraints.txt
 
       - name: Install test deps
         run: uv pip install --system pytest httpx pytest-asyncio

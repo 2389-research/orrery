@@ -1,0 +1,861 @@
+{
+ "edges": [
+  {
+   "scope": "domain",
+   "source": "alpha",
+   "target": "alpha/beta/deep",
+   "type": "cooccurrence",
+   "weight": 21
+  }
+ ],
+ "layout": {
+  "frame": {
+   "bounds": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "space": "unit_square"
+  },
+  "generator": {
+   "entity_positions": "client_derived",
+   "name": "umap-domain-anchors"
+  },
+  "hierarchies": [
+   {
+    "default": true,
+    "levels": [
+     "domain",
+     "collection",
+     "entity"
+    ],
+    "name": "cosmic"
+   }
+  ],
+  "palette": {
+   "alpha": "#e45757",
+   "alpha/beta/deep": "#66d5d5"
+  },
+  "positions": {
+   "alpha": {
+    "x": 0.7624832391738892,
+    "y": 0.20840921998023987
+   },
+   "alpha/beta/deep": {
+    "x": 0.7700676918029785,
+    "y": 0.20177671313285828
+   },
+   "r1": {
+    "x": 0.7662754654884338,
+    "y": 0.20509296655654907
+   }
+  }
+ },
+ "meta": {
+  "activity": {
+   "simmering_domains": []
+  },
+  "counts": {
+   "nodes_included": 18,
+   "nodes_total": 18
+  },
+  "counts_by_type": {
+   "collection": {
+    "included": 1,
+    "total": 1
+   },
+   "document": {
+    "included": 5,
+    "total": 5
+   },
+   "domain": {
+    "included": 2,
+    "total": 2
+   },
+   "entity": {
+    "included": 12,
+    "total": 12
+   }
+  },
+  "edge_availability": {
+   "inline": [
+    "cooccurrence@domain",
+    "cooccurrence@collection",
+    "uses",
+    "chain_next"
+   ],
+   "on_demand": [
+    {
+     "endpoint": "/entities/{id}/cooccurrences",
+     "type": "cooccurrence@entity"
+    }
+   ]
+  },
+  "pruning": {
+   "excluded": [
+    {
+     "count": 1,
+     "reason": "no_domain_membership"
+    }
+   ],
+   "max_render_nodes": 3000,
+   "policy": "top_n_by_degree"
+  },
+  "schema_version": "5.1.0"
+ },
+ "node_index": {
+  "e0": {
+   "degree": 1,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e0",
+   "kind": null,
+   "label": "entity 0",
+   "last_seen": "2026-01-01 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 1.0
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  },
+  "e1": {
+   "degree": 2,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e1",
+   "kind": null,
+   "label": "entity 1",
+   "last_seen": "2026-01-02 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 0.5
+    },
+    {
+     "container_type": "domain",
+     "id": "alpha/beta/deep",
+     "weight": 0.5
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  },
+  "e10": {
+   "degree": 3,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e10",
+   "kind": null,
+   "label": "entity 10",
+   "last_seen": "2026-01-03 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 0.667
+    },
+    {
+     "container_type": "domain",
+     "id": "alpha/beta/deep",
+     "weight": 0.333
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  },
+  "e11": {
+   "degree": 4,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e11",
+   "kind": null,
+   "label": "entity 11",
+   "last_seen": "2026-01-04 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 0.5
+    },
+    {
+     "container_type": "domain",
+     "id": "alpha/beta/deep",
+     "weight": 0.5
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  },
+  "e2": {
+   "degree": 3,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e2",
+   "kind": null,
+   "label": "entity 2",
+   "last_seen": "2026-01-03 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 0.667
+    },
+    {
+     "container_type": "domain",
+     "id": "alpha/beta/deep",
+     "weight": 0.333
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  },
+  "e3": {
+   "degree": 4,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e3",
+   "kind": null,
+   "label": "entity 3",
+   "last_seen": "2026-01-04 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 0.5
+    },
+    {
+     "container_type": "domain",
+     "id": "alpha/beta/deep",
+     "weight": 0.5
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  },
+  "e4": {
+   "degree": 1,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e4",
+   "kind": null,
+   "label": "entity 4",
+   "last_seen": "2026-01-01 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 1.0
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  },
+  "e5": {
+   "degree": 2,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e5",
+   "kind": null,
+   "label": "entity 5",
+   "last_seen": "2026-01-02 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 0.5
+    },
+    {
+     "container_type": "domain",
+     "id": "alpha/beta/deep",
+     "weight": 0.5
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  },
+  "e6": {
+   "degree": 3,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e6",
+   "kind": null,
+   "label": "entity 6",
+   "last_seen": "2026-01-03 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 0.667
+    },
+    {
+     "container_type": "domain",
+     "id": "alpha/beta/deep",
+     "weight": 0.333
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  },
+  "e7": {
+   "degree": 4,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e7",
+   "kind": null,
+   "label": "entity 7",
+   "last_seen": "2026-01-04 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 0.5
+    },
+    {
+     "container_type": "domain",
+     "id": "alpha/beta/deep",
+     "weight": 0.5
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  },
+  "e8": {
+   "degree": 1,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e8",
+   "kind": null,
+   "label": "entity 8",
+   "last_seen": "2026-01-01 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 1.0
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  },
+  "e9": {
+   "degree": 2,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e9",
+   "kind": null,
+   "label": "entity 9",
+   "last_seen": "2026-01-02 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 0.5
+    },
+    {
+     "container_type": "domain",
+     "id": "alpha/beta/deep",
+     "weight": 0.5
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  }
+ },
+ "nodes": [
+  {
+   "degree": 4,
+   "id": "r1",
+   "kind": null,
+   "label": "repo-one",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha/beta/deep",
+     "weight": 1.0
+    }
+   ],
+   "path": "repo-one",
+   "silo_id": null,
+   "type": "collection"
+  },
+  {
+   "id": "orphan0",
+   "kind": null,
+   "label": "orphan",
+   "memberships": [],
+   "primary_domain": null,
+   "silo_id": null,
+   "subtype": "text",
+   "type": "document"
+  },
+  {
+   "id": "d3",
+   "kind": null,
+   "label": "doc 3",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha/beta/deep",
+     "weight": 1.0
+    }
+   ],
+   "primary_domain": "alpha/beta/deep",
+   "silo_id": null,
+   "subtype": "text",
+   "type": "document"
+  },
+  {
+   "id": "d2",
+   "kind": null,
+   "label": "doc 2",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 1.0
+    }
+   ],
+   "primary_domain": "alpha",
+   "silo_id": null,
+   "subtype": "text",
+   "type": "document"
+  },
+  {
+   "id": "d1",
+   "kind": null,
+   "label": "doc 1",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha/beta/deep",
+     "weight": 1.0
+    }
+   ],
+   "primary_domain": "alpha/beta/deep",
+   "silo_id": null,
+   "subtype": "text",
+   "type": "document"
+  },
+  {
+   "id": "d0",
+   "kind": null,
+   "label": "doc 0",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 1.0
+    }
+   ],
+   "primary_domain": "alpha",
+   "silo_id": null,
+   "subtype": "image",
+   "type": "document"
+  },
+  {
+   "degree": 4,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e11",
+   "kind": null,
+   "label": "entity 11",
+   "last_seen": "2026-01-04 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 0.5
+    },
+    {
+     "container_type": "domain",
+     "id": "alpha/beta/deep",
+     "weight": 0.5
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  },
+  {
+   "degree": 4,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e3",
+   "kind": null,
+   "label": "entity 3",
+   "last_seen": "2026-01-04 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 0.5
+    },
+    {
+     "container_type": "domain",
+     "id": "alpha/beta/deep",
+     "weight": 0.5
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  },
+  {
+   "degree": 4,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e7",
+   "kind": null,
+   "label": "entity 7",
+   "last_seen": "2026-01-04 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 0.5
+    },
+    {
+     "container_type": "domain",
+     "id": "alpha/beta/deep",
+     "weight": 0.5
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  },
+  {
+   "degree": 3,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e10",
+   "kind": null,
+   "label": "entity 10",
+   "last_seen": "2026-01-03 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 0.667
+    },
+    {
+     "container_type": "domain",
+     "id": "alpha/beta/deep",
+     "weight": 0.333
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  },
+  {
+   "degree": 3,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e2",
+   "kind": null,
+   "label": "entity 2",
+   "last_seen": "2026-01-03 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 0.667
+    },
+    {
+     "container_type": "domain",
+     "id": "alpha/beta/deep",
+     "weight": 0.333
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  },
+  {
+   "degree": 3,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e6",
+   "kind": null,
+   "label": "entity 6",
+   "last_seen": "2026-01-03 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 0.667
+    },
+    {
+     "container_type": "domain",
+     "id": "alpha/beta/deep",
+     "weight": 0.333
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  },
+  {
+   "degree": 2,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e1",
+   "kind": null,
+   "label": "entity 1",
+   "last_seen": "2026-01-02 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 0.5
+    },
+    {
+     "container_type": "domain",
+     "id": "alpha/beta/deep",
+     "weight": 0.5
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  },
+  {
+   "degree": 2,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e5",
+   "kind": null,
+   "label": "entity 5",
+   "last_seen": "2026-01-02 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 0.5
+    },
+    {
+     "container_type": "domain",
+     "id": "alpha/beta/deep",
+     "weight": 0.5
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  },
+  {
+   "degree": 2,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e9",
+   "kind": null,
+   "label": "entity 9",
+   "last_seen": "2026-01-02 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 0.5
+    },
+    {
+     "container_type": "domain",
+     "id": "alpha/beta/deep",
+     "weight": 0.5
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  },
+  {
+   "degree": 1,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e0",
+   "kind": null,
+   "label": "entity 0",
+   "last_seen": "2026-01-01 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 1.0
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  },
+  {
+   "degree": 1,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e4",
+   "kind": null,
+   "label": "entity 4",
+   "last_seen": "2026-01-01 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 1.0
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  },
+  {
+   "degree": 1,
+   "first_seen": "2026-01-01 00:00:00",
+   "id": "e8",
+   "kind": null,
+   "label": "entity 8",
+   "last_seen": "2026-01-01 00:00:00",
+   "memberships": [
+    {
+     "container_type": "domain",
+     "id": "alpha",
+     "weight": 1.0
+    },
+    {
+     "container_type": "collection",
+     "id": "r1",
+     "weight": 1.0
+    }
+   ],
+   "silo_id": null,
+   "subtype": "Concept",
+   "type": "entity"
+  }
+ ],
+ "taxonomy": [
+  {
+   "document_count": 2,
+   "id": null,
+   "is_subdomain": false,
+   "parent_path": null,
+   "path": "alpha",
+   "spec_version": null
+  },
+  {
+   "document_count": 2,
+   "id": null,
+   "is_subdomain": true,
+   "parent_path": null,
+   "path": "alpha/beta/deep",
+   "spec_version": null
+  }
+ ]
+}

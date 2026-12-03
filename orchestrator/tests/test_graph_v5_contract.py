@@ -30,7 +30,12 @@ import pytest
 from src.pipeline.graph_snapshot import build_graph_payload
 from src.pipeline.graph_v5 import build_graph_v5
 
-GOLDEN = pathlib.Path(__file__).parent / "fixtures" / "graph_v5_golden.json"
+# Both live in the repo-root `contracts/`, the surface outside consumers pin (the
+# orrery-frontend repo renders SAMPLE in its CI). GOLDEN is the payload minus positions
+# and is compared exactly; SAMPLE is the same payload WITH positions, so it is renderable.
+CONTRACTS = pathlib.Path(__file__).resolve().parents[2] / "contracts"
+GOLDEN = CONTRACTS / "graph_v5_golden.json"
+SAMPLE = CONTRACTS / "graph_v5_sample.json"
 
 LAYERS = {"meta", "taxonomy", "nodes", "node_index", "edges", "layout"}
 
@@ -111,11 +116,27 @@ def test_payload_matches_the_golden(test_store):
     if os.environ.get("UPDATE_GRAPH_GOLDEN"):
         GOLDEN.parent.mkdir(parents=True, exist_ok=True)
         GOLDEN.write_text(json.dumps(_golden_view(payload), indent=1, sort_keys=True) + "\n")
-        pytest.skip(f"golden regenerated at {GOLDEN} — review the diff")
+        SAMPLE.write_text(json.dumps(payload, indent=1, sort_keys=True) + "\n")
+        pytest.skip(f"golden + sample regenerated in {CONTRACTS} — review the diff")
 
     assert GOLDEN.exists(), (
         f"{GOLDEN} is missing; regenerate with UPDATE_GRAPH_GOLDEN=1 and review it")
     assert _golden_view(payload) == json.loads(GOLDEN.read_text())
+
+
+def test_published_sample_matches_the_golden():
+    """The renderable sample must be the golden payload plus positions, never a stale copy.
+
+    Positions are UMAP output and vary by build, so they are not compared; what is
+    checked is that the anchors the client places everything around (collections and
+    domains; entities are placed client-side) are all positioned, or it would not draw.
+    """
+    sample = json.loads(SAMPLE.read_text())
+    assert _golden_view(sample) == json.loads(GOLDEN.read_text()), (
+        "contracts/graph_v5_sample.json is stale; regenerate with UPDATE_GRAPH_GOLDEN=1")
+    positions = sample["layout"]["positions"]
+    collections = {n["id"] for n in sample["nodes"] if n["type"] == "collection"}
+    assert positions and collections <= set(positions)
 
 
 def test_every_node_that_needs_a_position_has_one(test_store):
