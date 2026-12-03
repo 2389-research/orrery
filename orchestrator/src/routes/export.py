@@ -135,7 +135,12 @@ def export_graph_json(
                     detail_neighbours, force)
 
 
-@router.get("/export/html")
+@router.get(
+    "/export/html",
+    response_class=Response,
+    responses={200: {"description": "A zip of the self-contained galaxy (index.html + data)",
+                     "content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}},
+)
 def export_html(
     auth: AuthStore = Depends(get_auth_store),
     max_entities: int = Query(0, ge=0),

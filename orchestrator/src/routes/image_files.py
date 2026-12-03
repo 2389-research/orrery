@@ -3,15 +3,19 @@
 
 from pathlib import Path
 from fastapi import APIRouter, HTTPException, Depends
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from ..dependencies import get_auth_store, AuthStore
 
 router = APIRouter()
 
 MEDIA_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif"}
 
+# For the OpenAPI schema only: these routes return image bytes, not JSON.
+IMAGE_RESPONSE = {200: {"description": "The image file", "content": {
+    t: {"schema": {"type": "string", "format": "binary"}} for t in sorted(set(MEDIA_TYPES.values()))}}}
 
-@router.get("/images/{document_id}")
+
+@router.get("/images/{document_id}", response_class=Response, responses=IMAGE_RESPONSE)
 def serve_image(document_id: str, auth: AuthStore = Depends(get_auth_store)):
     """Serve an image file by document ID."""
     store = auth.store
@@ -30,7 +34,7 @@ def serve_image(document_id: str, auth: AuthStore = Depends(get_auth_store)):
     raise HTTPException(status_code=404, detail="Image file not found")
 
 
-@router.get("/images/{document_id}/thumbnail")
+@router.get("/images/{document_id}/thumbnail", response_class=Response, responses=IMAGE_RESPONSE)
 def serve_thumbnail(document_id: str, auth: AuthStore = Depends(get_auth_store)):
     """Serve a thumbnail for an image document."""
     store = auth.store
