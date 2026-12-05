@@ -69,7 +69,7 @@ def _load_general_spec(conn) -> tuple[str, int]:
 
 async def extract_document_entities(conn, relay, settings, *, doc_id, chunks, spec,
                                     spec_version, scope, job_id, doc_path,
-                                    collection_name) -> dict:
+                                    collection_name, model: str | None = None) -> dict:
     """Extract entities from each chunk, resolve/dedupe against merge_map + existing
     entities, and write entity_sources. Factored verbatim from extract_batch so both
     the batch path and upsert_document share ONE extraction implementation.
@@ -86,7 +86,7 @@ async def extract_document_entities(conn, relay, settings, *, doc_id, chunks, sp
 
     for chunk_id, chunk_text_ in chunks:
         response = await relay.complete(
-            model=settings.extraction_model, max_tokens=4096,
+            model=model or settings.extraction_model, max_tokens=4096,
             messages=[{"role": "user", "content": f"{spec}\n\nTEXT:\n{chunk_text_}\n\nRespond with JSON only: {{\"entities\": [{{\"name\": \"...\", \"type\": \"...\"}}]}}"}],
         )
         text = response.text
@@ -329,8 +329,10 @@ async def upsert_document(conn, relay, settings, *, source_path, title, content,
     _recount_domains(conn, set(old_domain_paths) | set(assigned_domains))
 
     spec, spec_version = _load_general_spec(conn)
+    ext_relay, ext_model = resolve_model("extraction", settings, db_path_of(conn), local_relay=relay,
+                                         summ_relay=build_summarization_relay(settings))
     res = await extract_document_entities(
-        conn, relay, settings, doc_id=doc_id, chunks=chunk_rows, spec=spec,
+        conn, ext_relay, settings, model=ext_model, doc_id=doc_id, chunks=chunk_rows, spec=spec,
         spec_version=spec_version, scope="general", job_id=None,
         doc_path=(title or ""), collection_name="")
 

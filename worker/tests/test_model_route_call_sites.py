@@ -51,3 +51,52 @@ def test_upsert_classify_uses_the_workspace_target(monkeypatch, test_db):
         conn.close()
     assert roles and roles[0][0] == "classification"
     assert seen == [(SENTINEL, "cls-on-target")]
+
+
+# ── extraction ───────────────────────────────────────────────────────────────────────────
+
+import json
+from types import SimpleNamespace
+
+import src.jobs.extract_batch as extract_batch
+from tests.test_extract_batch_scope import _run, _seed
+
+
+class _RecordingRelay:
+    def __init__(self):
+        self.models = []
+
+    async def complete(self, model, max_tokens, messages, **kw):
+        self.models.append(model)
+        return SimpleNamespace(text=json.dumps({"entities": [{"name": "alpha", "type": "Thing"}]}))
+
+
+async def test_extract_batch_uses_the_workspace_extraction_target(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "test.db")
+    spec_id, _ = _seed(db_path, content_type="code_intent", n=1)
+    rec, roles = _RecordingRelay(), []
+
+    def fake_resolve(role, settings, db_path, *, local_relay, summ_relay=None, env=None):
+        roles.append(role)
+        return rec, "gemma4:26b"
+    monkeypatch.setattr(extract_batch, "resolve_model", fake_resolve)
+    await _run(db_path, spec_id, "code_intent", monkeypatch)
+    assert "extraction" in roles
+    assert rec.models and set(rec.models) == {"gemma4:26b"}
+
+
+async def test_extract_document_entities_defaults_to_global_model(tmp_path):
+    from src.config import get_settings
+    db_path = str(tmp_path / "test.db")
+    _, doc_ids = _seed(db_path, content_type="code_intent", n=1)
+    conn = get_connection(db_path)
+    try:
+        chunk = conn.execute("SELECT id, text FROM chunks WHERE document_id=?", (doc_ids[0],)).fetchone()
+        kw = dict(doc_id=doc_ids[0], chunks=[(chunk[0], chunk[1])], spec="Extract.", spec_version=1,
+                  scope="general", job_id=None, doc_path="p", collection_name=None)
+        rec = _RecordingRelay()
+        await upsert.extract_document_entities(conn, rec, get_settings(), **kw)
+        await upsert.extract_document_entities(conn, rec, get_settings(), model="m2", **kw)
+    finally:
+        conn.close()
+    assert rec.models == [get_settings().extraction_model, "m2"]
