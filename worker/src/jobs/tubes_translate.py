@@ -124,18 +124,20 @@ def missing_header(agent: str, frames: list[Frame]) -> bool:
 
 def norm_ts(v) -> str:
     """ISO string or epoch (s or ms) -> ISO-8601 UTC with Z; '' if unparseable."""
-    if isinstance(v, str) and v:
-        try:
+    # Fixed width (always microseconds): records sort by this string, and isoformat() drops the
+    # fraction on a whole second, which would sort "10:00:00Z" after "10:00:00.5Z".
+    try:
+        if isinstance(v, str) and v:
             dt = datetime.fromisoformat(v.replace("Z", "+00:00"))
-        except ValueError:
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+        elif isinstance(v, (int, float)) and not isinstance(v, bool):
+            dt = datetime.fromtimestamp(v / 1000 if v > 1e11 else v, tz=timezone.utc)
+        else:
             return ""
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
-    if isinstance(v, (int, float)) and not isinstance(v, bool):
-        sec = v / 1000 if v > 1e11 else v
-        return datetime.fromtimestamp(sec, tz=timezone.utc).isoformat().replace("+00:00", "Z")
-    return ""
+        return dt.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    except (ValueError, OverflowError, OSError):   # untrusted input: a garbage time is no time
+        return ""
 
 
 def _blocks_text(v) -> str:

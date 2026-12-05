@@ -384,12 +384,16 @@ CREATE TABLE IF NOT EXISTS tubes_session_bundles (
     PRIMARY KEY (collection_id, session_key, digest)
 );
 CREATE TABLE IF NOT EXISTS tubes_sessions (
-    collection_id TEXT,
-    session_key   TEXT,
-    contributor   TEXT,
-    host          TEXT,
-    dirty         INTEGER DEFAULT 1,
-    updated_at    TEXT DEFAULT CURRENT_TIMESTAMP,
+    collection_id   TEXT,
+    session_key     TEXT,
+    contributor     TEXT,
+    host            TEXT,
+    dirty           INTEGER DEFAULT 1,
+    revision        INTEGER DEFAULT 0,   -- bumped whenever a new bundle joins the session
+    last_ts         INTEGER,             -- newest line time seen (ms), for the "ended" sweep
+    attempts        INTEGER DEFAULT 0,   -- failed rebuilds since the last success
+    last_attempt_at TEXT,
+    updated_at      TEXT DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (collection_id, session_key)
 );
 CREATE TABLE IF NOT EXISTS tubes_bundles (

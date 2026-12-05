@@ -56,7 +56,30 @@ ingested while they're still running, not after they end.
 | `tubes_session_bundles` | session → bundle digests (the index used to rebuild) |
 | `tubes_sessions` | per session: contributor, host, dirty flag |
 
-Per-session summary memoization reuses `meridian_sessions` and `meridian_segments`.
+Per-session summary memoization reuses `meridian_sessions` and `meridian_segments`. They're
+keyed by `session_key` alone, so a workspace has at most one tubes collection (the job refuses a
+second). Session keys use the lake uploader name, not the alias, so renaming someone doesn't
+split their sessions.
+
+## Failure handling (from review)
+
+- Each bundle is indexed in its own short transaction, after its download. Nothing is held
+  open across the network.
+- Downloads are kept in a bounded cache (256 MB per pass).
+- A 401/403 on one bundle probes the token. Only a refused listing stops the pass; otherwise
+  that bundle counts a failed attempt.
+- A failed bundle blocks its uploader+host for the rest of the pass, as meridian did. It may
+  hold a stream's header.
+- Five transient lake failures in a row stop the pass without charging bundles.
+- Quarantined and unsupported-agent bundles are skipped without being marked, so they're read
+  if released or supported later.
+- A session isn't built with a missing bundle until it has failed three rebuilds.
+- Sessions that keep failing go to the back of the queue.
+- The session revision only goes up: it's bumped when a bundle joins the session, and its low
+  bit is the lifecycle. Each pass re-dirties sessions that went quiet, so they reach "ended"
+  (the one final reclassification) without new lines.
+- A Claude subagent still running (no Task result yet) is held under main while the session is
+  live, rather than summarized as a root and discarded when the link arrives.
 
 ## Left to the builder / later
 

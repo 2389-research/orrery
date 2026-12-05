@@ -16,6 +16,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from urllib.parse import urlparse
 
 USER_AGENT = "orrery-tubes/1"
 _ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
@@ -27,6 +28,10 @@ class LakeAuthError(RuntimeError):
 
 class LakePermanentError(RuntimeError):
     """A bundle no retry can fix (gone, malformed, over the size cap)."""
+
+
+class LakeTransientError(RuntimeError):
+    """The lake didn't answer after retries (5xx, 429, timeouts, connection errors)."""
 
 
 @dataclass
@@ -108,47 +113,72 @@ def parse_bundle(data: bytes) -> tuple[list[Frame], int]:
     return frames, unmergeable
 
 
+_LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+
+
+def _check_server(server: str) -> str:
+    u = urlparse(server)
+    if u.username or u.password or not u.hostname:
+        raise ValueError("lake server must be a plain URL with no credentials")
+    if u.scheme == "https" or (u.scheme == "http" and u.hostname in _LOOPBACK):
+        return server.rstrip("/")
+    raise ValueError("lake server must be https (or http on loopback)")
+
+
+class _NoCredsAcrossHosts(urllib.request.HTTPRedirectHandler):
+    """urllib's default redirect handler copies Authorization to wherever it is sent, including
+    another host or plain http. Keep the bearer token only on same-host https redirects."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            old_u, new_u = urlparse(req.full_url), urlparse(newurl)
+            if (old_u.hostname, old_u.port) != (new_u.hostname, new_u.port) or new_u.scheme != "https":
+                new.remove_header("Authorization")
+        return new
+
+
 class LakeClient:
     """Minimal HTTP client for the lake's read API (stdlib only, like meridian_reader)."""
 
-    def __init__(self, server: str, token: str, timeout: float = 180.0,
-                 max_bytes: int = 64 << 20, sleep=time.sleep):
-        if not server.startswith("https://") and not server.startswith(("http://localhost",
-                                                                         "http://127.0.0.1")):
-            raise ValueError("lake server must be https (or loopback http)")
-        self.server = server.rstrip("/")
+    def __init__(self, server: str, token: str, timeout: float = 120.0,
+                 max_bytes: int = 64 << 20, sleep=time.sleep, attempts: int = 4):
+        self.server = _check_server(server)
         self._token = token
         self.timeout = timeout
         self.max_bytes = max_bytes
+        self.attempts = attempts
         self._sleep = sleep
+        self._opener = urllib.request.build_opener(_NoCredsAcrossHosts)
 
     def _get(self, path: str) -> bytes:
         last: Exception | None = None
-        for attempt in range(6):
+        for attempt in range(self.attempts):
             req = urllib.request.Request(self.server + path, headers={
                 "Authorization": f"Bearer {self._token}", "User-Agent": USER_AGENT})
             try:
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                with self._opener.open(req, timeout=self.timeout) as resp:
                     body = resp.read(self.max_bytes + 1)
                 if len(body) > self.max_bytes:
                     raise LakePermanentError(f"lake {path}: body over the {self.max_bytes}-byte cap")
                 return body
             except urllib.error.HTTPError as e:
                 if e.code in (401, 403):
-                    raise LakeAuthError(f"lake rejected the token (HTTP {e.code})") from None
+                    raise LakeAuthError(f"lake refused {path} (HTTP {e.code})") from None
                 if e.code in (408, 429) or e.code >= 500:
-                    last = RuntimeError(f"lake {path}: HTTP {e.code}")
+                    last = RuntimeError(f"HTTP {e.code}")
                 else:  # 404 (gone) and other client errors: retrying won't help
                     raise LakePermanentError(f"lake {path}: HTTP {e.code}") from None
-            except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
                 last = e
-            self._sleep(2 ** attempt)
-        raise RuntimeError(f"lake {path}: giving up after retries: {last}")
+            if attempt < self.attempts - 1:
+                self._sleep(2 ** attempt)
+        raise LakeTransientError(f"lake {path}: no answer after {self.attempts} tries ({last})")
 
     def list_since(self, since_ms: int | None) -> list[Receipt]:
         """All receipts whose last_ts >= since_ms, ordered as the lake returns them."""
         out: list[Receipt] = []
-        cursor = None
+        cursor, seen_cursors = None, set()
         while True:
             q = {"limit": "1000"}
             if since_ms:
@@ -164,6 +194,14 @@ class LakeClient:
             cursor = page.get("next_cursor")
             if not cursor:
                 return out
+            if cursor in seen_cursors:
+                raise LakeTransientError("lake listing repeated a cursor; refusing a partial list")
+            seen_cursors.add(cursor)
+
+    def probe(self) -> None:
+        """Raises LakeAuthError if the token no longer lists (a real auth failure), so a refusal
+        of one bundle can be told apart from a revoked token."""
+        self._get("/v1/bundles?" + urllib.parse.urlencode({"limit": "1", "since": str(int(time.time() * 1000))}))
 
     def raw(self, digest: str) -> bytes:
         return self._get(f"/v1/bundles/{urllib.parse.quote(digest, safe='')}/raw")

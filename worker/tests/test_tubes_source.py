@@ -199,16 +199,17 @@ def test_sync_indexes_bundles_rebuilds_sessions_and_stores_no_lines(monkeypatch,
     asyncio.run(mod.run_sync_tubes(job(), test_db))
 
     keys = {k for (k,) in _q(test_db, "SELECT session_key FROM tubes_sessions WHERE collection_id=?", cid)}
-    assert keys == {"tubes:sugi@mac/sess-A", "tubes:sugi@mac/cx-1"}      # not provisional: header deferred
+    # keyed by uploader (renaming someone must not split sessions); not provisional: header deferred
+    assert keys == {"tubes:michaelsugimura@mac/sess-A", "tubes:michaelsugimura@mac/cx-1"}
     assert _q(test_db, "SELECT COUNT(*) FROM tubes_sessions WHERE dirty=1")[0][0] == 0
     assert {d for (d,) in _q(test_db, "SELECT digest FROM tubes_session_bundles WHERE session_key=?",
-                             "tubes:sugi@mac/cx-1")} == {"c1", "c2"}
+                             "tubes:michaelsugimura@mac/cx-1")} == {"c1", "c2"}
     groups = _q(test_db, "SELECT d.title, d.metadata FROM documents d JOIN document_collections dc "
                          "ON dc.document_id=d.id WHERE dc.role='group' AND json_extract(d.metadata,'$.session_key') "
                          "IS NOT NULL")
     meta = {json.loads(m)["session_key"]: json.loads(m) for _, m in groups}
-    assert meta["tubes:sugi@mac/sess-A"]["contributor"] == "sugi"
-    assert meta["tubes:sugi@mac/cx-1"]["cwd"] == "/repo/cli"
+    assert meta["tubes:michaelsugimura@mac/sess-A"]["contributor"] == "sugi"
+    assert meta["tubes:michaelsugimura@mac/cx-1"]["cwd"] == "/repo/cli"
     # the index holds pointers only: no table carries line content
     for t in ("tubes_streams", "tubes_session_bundles", "tubes_sessions", "tubes_bundles"):
         dump = json.dumps([list(r) for r in _q(test_db, f"SELECT * FROM {t}")])
@@ -224,7 +225,7 @@ def test_new_lines_rederive_only_the_boundary_and_new_chunks(monkeypatch, test_d
     cid, job = _setup(monkeypatch, test_db, lake, tmp_path)
     _Relay.calls = 0
     asyncio.run(mod.run_sync_tubes(job(), test_db))
-    leaves1 = _q(test_db, "SELECT COUNT(*) FROM meridian_segments WHERE session_key='tubes:sugi@mac/sess-A'")[0][0]
+    leaves1 = _q(test_db, "SELECT COUNT(*) FROM meridian_segments WHERE session_key='tubes:michaelsugimura@mac/sess-A'")[0][0]
     calls1 = _Relay.calls
     assert leaves1 >= 2
 
@@ -234,7 +235,7 @@ def test_new_lines_rederive_only_the_boundary_and_new_chunks(monkeypatch, test_d
     lake.add("b2", "claude", _bundle(*more), first_ts=5000)
     _Relay.calls = 0
     asyncio.run(mod.run_sync_tubes(job(), test_db))
-    leaves2 = _q(test_db, "SELECT COUNT(*) FROM meridian_segments WHERE session_key='tubes:sugi@mac/sess-A'")[0][0]
+    leaves2 = _q(test_db, "SELECT COUNT(*) FROM meridian_segments WHERE session_key='tubes:michaelsugimura@mac/sess-A'")[0][0]
     new_chunks = leaves2 - leaves1
     # boundary chunk + the new chunks + one rollup call (a one-agent session's agent and session
     # rollups summarize the same children, and the ingest caches that); finished chunks reused
@@ -272,7 +273,7 @@ def test_claude_subagent_links_to_its_spawning_tool_use(monkeypatch, test_db, tm
     assert sub["parent_tool_use_id"] == "tu1" and sub["agent_type"] == "Explore"
     assert sub["description"] == "find the crash site"
     assert [r["seq"] for r in records] == list(range(len(records)))
-    assert session["cwd"] == "/repo/app" and session["revision"] == len(records)
+    assert session["cwd"] == "/repo/app" and session["revision"] in (2, 3)   # 1 bundle, *2 + ended bit
 
 
 def test_child_whose_parent_has_no_lines_is_not_folded_away(monkeypatch, test_db, tmp_path):
@@ -299,3 +300,174 @@ def test_child_whose_parent_has_no_lines_is_not_folded_away(monkeypatch, test_db
     kid = next(a for a in agents if a["agent_id"] == "kid")
     assert kid["parent_agent_id"] is None
     assert _units(agents, records, "task"), "the child's work must become units"
+
+
+# ── review fixes ─────────────────────────────────────────────────────────────────────────
+
+from src.jobs import sync_tubes as st_mod
+from src.jobs.tubes_lake import LakeAuthError, LakeClient, LakeTransientError
+from src.jobs.tubes_translate import norm_ts
+
+
+def _index(test_db, cid, lake, **kw):
+    c = get_connection(test_db)
+    try:
+        return st_mod.index_new_bundles(c, lake, cid, st_mod.FrameCache(lake), aliases={}, since_ms=0, **kw)
+    finally:
+        c.close()
+
+
+def _one(sid, uid, ts, text="hello"):
+    return _frame(sid, 0, _claude(uid, "assistant", [{"type": "text", "text": text}], ts, sid=sid))
+
+
+def test_one_refused_bundle_does_not_stop_the_pass(monkeypatch, test_db, tmp_path):
+    lake = _Lake()
+    lake.add("bad", "claude", _bundle(_one("s1", "u1", "2026-12-01T10:00:00Z")), first_ts=1, host="h1")
+    lake.add("good", "claude", _bundle(_one("s2", "u2", "2026-12-01T10:00:00Z")), first_ts=2, host="h2")
+    real_raw = lake.raw
+    lake.raw = lambda d: (_ for _ in ()).throw(LakeAuthError("403")) if d == "bad" else real_raw(d)
+    lake.probe = lambda: None            # the token still lists: the refusal is that bundle's
+    cid, _ = _setup(monkeypatch, test_db, lake, tmp_path)
+    st = _index(test_db, cid, lake)
+    assert st["indexed"] == 1 and st["failed"] == 1
+    lake.probe = lambda: (_ for _ in ()).throw(LakeAuthError("401"))   # a revoked token does stop it
+    with pytest.raises(LakeAuthError):
+        _index(test_db, cid, lake)
+
+
+def test_quarantined_and_unsupported_bundles_are_not_marked(monkeypatch, test_db, tmp_path):
+    lake = _Lake()
+    lake.add("q", "claude", _bundle(_one("s1", "u1", "2026-12-01T10:00:00Z")), first_ts=1)
+    lake.receipts[-1].quarantine = True
+    lake.add("x", "gemini", _bundle(_one("s2", "u2", "2026-12-01T10:00:00Z")), first_ts=2)
+    cid, _ = _setup(monkeypatch, test_db, lake, tmp_path)
+    st = _index(test_db, cid, lake)
+    assert st["skipped"] == 2 and lake.raw_calls == 0
+    assert _q(test_db, "SELECT COUNT(*) FROM tubes_bundles")[0][0] == 0   # re-read if released later
+
+
+def test_a_failed_bundle_blocks_its_uploader_host_for_the_pass(monkeypatch, test_db, tmp_path):
+    """The failed bundle may hold a Codex header; indexing the continuation now would file the
+    stream under a stand-in session forever."""
+    lake = _Lake()
+    lake.add("hdr", "codex", _bundle(
+        _frame("cx", 0, {"type": "session_meta", "payload": {"id": "real", "cwd": "/r"}})), first_ts=1)
+    lake.add("cont", "codex", _bundle(_frame("cx", 1, {"type": "response_item", "payload": {
+        "type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "x"}]}})), first_ts=2)
+    real_raw, fails = lake.raw, {"n": 1}
+    def flaky(d):
+        if d == "hdr" and fails["n"]:
+            fails["n"] -= 1
+            raise LakeTransientError("503")
+        return real_raw(d)
+    lake.raw = flaky
+    cid, _ = _setup(monkeypatch, test_db, lake, tmp_path)
+    st = _index(test_db, cid, lake)
+    assert st["failed"] == 1 and st["blocked"] == 1 and st["indexed"] == 0
+    _index(test_db, cid, lake)            # next pass: header lands first, continuation follows
+    assert _q(test_db, "SELECT DISTINCT session_key FROM tubes_streams")[0][0] == "tubes:michaelsugimura@mac/real"
+
+
+def test_a_lake_outage_stops_the_pass_without_condemning_bundles(monkeypatch, test_db, tmp_path):
+    lake = _Lake()
+    for i in range(8):
+        lake.add(f"b{i}", "claude", _bundle(_one(f"s{i}", f"u{i}", "2026-12-01T10:00:00Z")),
+                 first_ts=i, host=f"h{i}")
+    lake.raw = lambda d: (_ for _ in ()).throw(LakeTransientError("503"))
+    cid, _ = _setup(monkeypatch, test_db, lake, tmp_path)
+    with pytest.raises(st_mod.LakeDown):
+        _index(test_db, cid, lake)
+    assert _q(test_db, "SELECT COUNT(*) FROM tubes_bundles WHERE status='dead'")[0][0] == 0
+
+
+def test_quiet_session_is_redone_once_as_ended(monkeypatch, test_db, tmp_path):
+    lake = _Lake()
+    lake.add("b1", "claude", _bundle(
+        _frame("sA", 0, _claude("u1", "user", "build it", "2026-12-01T10:00:00Z")),
+        _frame("sA", 1, _claude("u2", "assistant", [{"type": "text", "text": "ok " * 2000}], "2026-12-01T10:01:00Z")),
+    ), first_ts=1)
+    lake.receipts[-1].last_ts = 1764583260000   # 2026-12-01T10:01:00Z
+    cid, job = _setup(monkeypatch, test_db, lake, tmp_path)
+    t = 1764583260000
+    asyncio.run(mod.run_sync_tubes(job(until_ms=t + 60_000), test_db))      # live
+    assert _q(test_db, "SELECT lifecycle FROM meridian_sessions")[0][0] == "active"
+    _Relay.calls = 0
+    asyncio.run(mod.run_sync_tubes(job(until_ms=t + 3 * 3600_000), test_db))   # 3h later, no new lines
+    assert tuple(_q(test_db, "SELECT lifecycle, classified_final FROM meridian_sessions")[0]) == ("ended", 1)
+    assert _Relay.calls == 0                 # finished chunks and rollups reused; only reclassified
+    asyncio.run(mod.run_sync_tubes(job(until_ms=t + 4 * 3600_000), test_db))
+    assert _q(test_db, "SELECT dirty FROM tubes_sessions")[0][0] == 0    # not re-dirtied again
+
+
+def test_missing_bundle_holds_the_session_until_attempts_run_out(monkeypatch, test_db, tmp_path):
+    lake = _Lake()
+    lake.add("b1", "claude", _bundle(_one("sA", "u1", "2026-12-01T10:00:00Z", "first " * 400)), first_ts=1)
+    lake.add("b2", "claude", _bundle(_frame("sA", 1, _claude("u2", "assistant", [{"type": "text",
+             "text": "second " * 400}], "2026-12-01T10:05:00Z", sid="sA"))), first_ts=2)
+    cid, job = _setup(monkeypatch, test_db, lake, tmp_path)
+    _index(test_db, cid, lake)
+    del lake.bodies["b1"]
+    real_raw = lake.raw
+    lake.raw = lambda d: (_ for _ in ()).throw(LakeTransientError("gone?")) if d == "b1" else real_raw(d)
+    for _ in range(st_mod.BUILD_WITHOUT_MISSING_AFTER):
+        asyncio.run(mod.run_sync_tubes(job(), test_db))
+        assert _q(test_db, "SELECT COUNT(*) FROM meridian_sessions")[0][0] == 0     # held, not partial
+    asyncio.run(mod.run_sync_tubes(job(), test_db))
+    assert _q(test_db, "SELECT COUNT(*) FROM meridian_sessions")[0][0] == 1         # then built without
+
+
+def test_running_claude_subagent_is_held_under_main_until_linked(monkeypatch, test_db, tmp_path):
+    lake = _Lake()
+    lake.add("b1", "claude", _bundle(
+        _frame("sA", 0, _claude("u0", "user", "investigate", "2026-12-01T10:00:00Z")),
+        _frame("sB", 0, _claude("s1", "assistant", [{"type": "text", "text": "sub " * 500}],
+                                "2026-12-01T10:00:02Z", isSidechain=True, agentId="agentX")),
+    ), first_ts=1)
+    lake.receipts[-1].last_ts = 1764583202000   # 2026-12-01T10:00:02Z
+    cid, _ = _setup(monkeypatch, test_db, lake, tmp_path)
+    c = get_connection(test_db)
+    try:
+        cache = st_mod.FrameCache(lake)
+        st_mod.index_new_bundles(c, lake, cid, cache, aliases={}, since_ms=0)
+        sk = "tubes:michaelsugimura@mac/sess-A"
+        live = st_mod.assemble_session(c, cid, sk, cache, now_ms=1764583300000)[1]
+        done = st_mod.assemble_session(c, cid, sk, cache, now_ms=1764583300000 + 3 * 3600_000)[1]
+    finally:
+        c.close()
+    x_live = next(a for a in live if a["agent_id"] == "agentX")
+    x_done = next(a for a in done if a["agent_id"] == "agentX")
+    assert x_live["parent_agent_id"] == "main" and x_live["link_pending"]
+    assert not x_done.get("parent_agent_id")            # session ended unlinked: a root after all
+
+
+def test_garbage_timestamps_do_not_crash_and_sort_fixed_width():
+    assert norm_ts(1e17) == "" and norm_ts(10**30) == "" and norm_ts("not a time") == ""
+    a, b = norm_ts("2026-12-01T10:00:00Z"), norm_ts("2026-12-01T10:00:00.5Z")
+    assert a < b and a.endswith(".000000Z")
+
+
+def test_lake_client_url_check_and_redirect_token_stripping():
+    for bad in ("http://lake.example", "http://localhost.evil.com", "http://localhost@evil.com",
+                "https://user:pw@lake.example", "ftp://lake"):
+        with pytest.raises(ValueError):
+            LakeClient(bad, "t")
+    LakeClient("https://lake.example", "t"); LakeClient("http://127.0.0.1:9", "t")
+    import urllib.request
+    from src.jobs.tubes_lake import _NoCredsAcrossHosts
+    h = _NoCredsAcrossHosts()
+    req = urllib.request.Request("https://lake.example/v1/bundles/x/raw", headers={"Authorization": "Bearer t"})
+    other = h.redirect_request(req, None, 302, "Found", {}, "https://blobs.example/x")
+    same = h.redirect_request(req, None, 302, "Found", {}, "https://lake.example/y")
+    assert not other.has_header("Authorization") and same.has_header("Authorization")
+
+
+def test_a_second_tubes_collection_in_one_workspace_is_refused(monkeypatch, test_db, tmp_path):
+    lake = _Lake()
+    cid, job = _setup(monkeypatch, test_db, lake, tmp_path)
+    c = get_connection(test_db)
+    c.execute("INSERT INTO collections (id, name, path, root_path, kind, provenance_kind, document_count) "
+              "VALUES ('other', 'o', 'o', 'https://lake', 'tubes', 'agent_report', 0)")
+    c.commit(); c.close()
+    with pytest.raises(RuntimeError, match="one per workspace"):
+        asyncio.run(mod.run_sync_tubes(job(), test_db))
