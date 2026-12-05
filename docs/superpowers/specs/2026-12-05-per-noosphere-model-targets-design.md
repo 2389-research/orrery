@@ -80,6 +80,8 @@ It rejects a target that isn't configured (400, naming the configured ones).
 
 ## Out of scope
 
+- Vision calls stay on their current relay: PDF page descriptions, image extraction and image
+  uploads. aibox2's vLLM runs with vision disabled. (Decided during implementation.)
 - Spec simmering, the judge board, spec evaluation, the normalization judge, search query
   expansion and commentary stay on their current relays. They're tuning and UI features, not
   ingestion.

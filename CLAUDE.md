@@ -169,6 +169,29 @@ gemma4:e4b      # extraction, clerk (8B dense, good at structured output)
 
 `SUMMARIZATION_MODEL` (`settings.summarization_model`) is the model for summaries and generation: codesum/tracksum, meridian/ccvault segment + rollup, stretch facets, and commentary. It defaults to `CLASSIFICATION_MODEL` when unset. Entity extraction stays on `EXTRACTION_MODEL`. A source-scan test (`worker/tests/test_summarization_model_routing.py`) enforces the split.
 
+### Per-noosphere model targets
+
+Each noosphere can choose where its **summaries**, **classification** and **extraction** run
+(`worker/src/model_targets.py`, mirrored byte-identical in `orchestrator/src/pipeline/`).
+
+- **Targets.** `local` means the main relay and global models: the default, today's behaviour.
+  `remote` means the `SUMMARIZATION_*` relay. Named targets come from `MODEL_TARGETS=aibox2,...`,
+  with `MODEL_TARGET_<N>_BACKEND`, `_GATEWAY_URL`, `_API_KEY` and `_MODEL`, plus optional
+  `_REASONING_EFFORT`, `_TIMEOUT_SECONDS` and `_CONCURRENCY`. URLs and keys live only in the
+  environment, never in the registry.
+- **Per noosphere,** in the registry, set with `PUT /workspaces/{id}/models`:
+  - `model_target` covers all three roles;
+  - `summarization_target`, `classification_target` and `extraction_target` override it, each with
+    an optional `*_model`.
+  - **Model precedence:** the role's model, then the target's `_MODEL`, then the global model.
+  - `PUT /workspaces/{id}/summarization` still works.
+- **Fallback.** An unknown or unbuildable target runs locally with a warning; work is never
+  dropped. The orchestrator has no `SUMMARIZATION_*` relay, so `remote` there runs locally.
+- **Not routed:**
+  - vision calls (PDF page descriptions, image extraction, image uploads), because aibox2's vLLM
+    runs with vision disabled;
+  - simmer, the judges, spec evaluation, search expansion and commentary.
+
 The relay handles translation to Bedrock inference profile IDs when running in bedrock mode. For ollama and openai, model names are passed through as-is. Check `packages/orrery-relay/src/orrery_relay/backends.py` for the current mapping.
 
 ### Two Deployment Tiers
