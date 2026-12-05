@@ -13,6 +13,7 @@ from ..classifier import classify_document
 from ..config import get_settings
 from ..db import get_connection, mark_graph_dirty
 from ..summarization_relay import build_summarization_relay
+from ..model_route import resolve_model
 from ..summarization_route import resolve_summarization
 from .meridian_reader import (
     make_fetch, list_changed_sessions, get_session, get_agents, get_records, iter_agent_segments,
@@ -196,7 +197,7 @@ def _invalidate_doc(conn, doc_id):
 
 async def _rederive_session(conn, relay, sum_model, fetch, collection_id, session_key, session,
                             revision, known, classify_model=None, taxonomy=None, sum_relay=None,
-                            segmentation: str = "segment") -> str:
+                            segmentation: str = "segment", classify_relay=None) -> str:
     """Memoized incremental update. LLM calls happen first (nothing written until they all
     succeed); then one transaction applies leaf/group changes and bumps last_revision."""
     agents = get_agents(fetch, session_key)
@@ -279,7 +280,7 @@ async def _rederive_session(conn, relay, sum_model, fetch, collection_id, sessio
     reclassified = session.get("lifecycle") == "ended" and final_row is not None and not final_row[0]
     if reclassified:
         tax = taxonomy if taxonomy is not None else []
-        cls = await classify_document(relay=relay, title=title, excerpt=session_rollup[:4000],
+        cls = await classify_document(relay=classify_relay or relay, title=title, excerpt=session_rollup[:4000],
                                       existing_taxonomy=tax, model=classify_model)
         dom = cls.get("primary_domain") or old_dom
         if dom not in tax:
@@ -349,7 +350,8 @@ async def _rederive_session(conn, relay, sum_model, fetch, collection_id, sessio
 
 
 async def _process_session(conn, relay, sum_model, classify_model, taxonomy, fetch,
-                           collection_id, item, sum_relay=None, segmentation: str = "segment") -> str:
+                           collection_id, item, sum_relay=None, segmentation: str = "segment",
+                           classify_relay=None) -> str:
     """Returns 'ingested' | 'updated' | 'skipped' | 'retry' (empty model output)."""
     session_key = item.get("session_key")
     if not session_key:
@@ -363,7 +365,8 @@ async def _process_session(conn, relay, sum_model, classify_model, taxonomy, fet
             return "skipped"  # nothing new: no LLM calls, no writes
         return await _rederive_session(conn, relay, sum_model, fetch, collection_id, session_key,
                                        session, revision, known, classify_model, taxonomy,
-                                       sum_relay=sum_relay, segmentation=segmentation)
+                                       sum_relay=sum_relay, segmentation=segmentation,
+                                       classify_relay=classify_relay)
 
     agents = get_agents(fetch, session_key)
     records = get_records(fetch, session_key)
@@ -398,7 +401,7 @@ async def _process_session(conn, relay, sum_model, classify_model, taxonomy, fet
         print(f"[ingest_meridian] session {session_key}: empty rollup, will retry", flush=True)
         return "retry"
 
-    cls = await classify_document(relay=relay, title=title, excerpt=session_rollup[:4000],
+    cls = await classify_document(relay=classify_relay or relay, title=title, excerpt=session_rollup[:4000],
                                   existing_taxonomy=taxonomy, model=classify_model)
     dom = cls.get("primary_domain") or _UNCLASSIFIED_DOMAIN
     if dom not in taxonomy:
@@ -497,7 +500,8 @@ async def run_ingest_meridian(job: dict, db_path: str) -> None:
     summ_relay = build_summarization_relay(settings)
     sum_relay, sum_model = resolve_summarization(
         settings, db_path, local_relay=relay, summ_relay=summ_relay)
-    classify_model = settings.classification_model
+    classify_relay, classify_model = resolve_model(
+        "classification", settings, db_path, local_relay=relay, summ_relay=summ_relay)
 
     conn = get_connection(db_path)
     counts = {"ingested": 0, "updated": 0, "skipped": 0, "retry": 0}
@@ -512,7 +516,7 @@ async def run_ingest_meridian(job: dict, db_path: str) -> None:
             try:
                 outcome = await _process_session(conn, relay, sum_model, classify_model, taxonomy,
                                                  fetch, collection_id, item, sum_relay=sum_relay,
-                                                 segmentation=segmentation)
+                                                 segmentation=segmentation, classify_relay=classify_relay)
             except Exception as e:  # one bad session must not block the cursor for all the rest
                 print(f"[ingest_meridian] session {item.get('session_key')}: {type(e).__name__}: {e}, "
                       "will retry", flush=True)

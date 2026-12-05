@@ -16,6 +16,7 @@ from ..classifier import classify_document
 from ..config import get_settings
 from ..db import get_connection, mark_graph_dirty
 from ..summarization_relay import build_summarization_relay
+from ..model_route import resolve_model
 from ..summarization_route import resolve_summarization
 
 MANIFEST_FILENAMES = ("pyproject.toml", "setup.py", "package.json", "go.mod")
@@ -170,6 +171,8 @@ async def run_ingest_repo(job: dict, db_path: str) -> None:
     summ_relay = build_summarization_relay(settings)
     relay_s, model_s = resolve_summarization(
         settings, db_path, local_relay=relay, summ_relay=summ_relay)
+    relay_c, model_c = resolve_model(
+        "classification", settings, db_path, local_relay=relay, summ_relay=summ_relay)
 
     config = json.loads(job["config"]) if job["config"] else {}
     root_path = config["root_path"]
@@ -206,8 +209,8 @@ async def run_ingest_repo(job: dict, db_path: str) -> None:
     repo_summary = next((a["intent"] for a in artifacts if a["level"] == "repo"), "")
     excerpt = f"Repository: {collection_name}\n\n{repo_summary}"
     classification = await classify_document(
-        relay=relay, title=collection_name, excerpt=excerpt,
-        existing_taxonomy=taxonomy, model=settings.classification_model,
+        relay=relay_c, title=collection_name, excerpt=excerpt,
+        existing_taxonomy=taxonomy, model=model_c,
     )
     # `complete_structured` returns {} when the response does not parse, and
     # `_clamp_lists` returns {} for a payload that is not an object — a real outcome on

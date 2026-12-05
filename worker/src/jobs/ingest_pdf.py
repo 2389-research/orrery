@@ -12,6 +12,8 @@ import numpy as np
 from orrery_relay import Relay
 
 from ..config import get_settings
+from ..summarization_relay import build_summarization_relay
+from ..model_route import resolve_model
 from ..db import get_connection, mark_graph_dirty
 from ..classifier import classify_document
 from ..pdf_pages import rasterize_pdf, pdf_page_texts, THIN_TEXT_CHARS, is_pdf_bytes
@@ -45,6 +47,8 @@ async def describe_page(relay: Relay, model: str, png_path: str) -> str:
 async def run_ingest_pdf(job: dict, db_path: str) -> None:
     settings = get_settings()
     relay = Relay.from_settings(settings)
+    relay_c, model_c = resolve_model("classification", settings, db_path, local_relay=relay,
+                                     summ_relay=build_summarization_relay(settings))
 
     config = json.loads(job["config"]) if job["config"] else {}
     root_path = config["root_path"]
@@ -80,11 +84,11 @@ async def run_ingest_pdf(job: dict, db_path: str) -> None:
     # a scan with no extractable text).
     summary = "\n\n".join(t for t in texts if t.strip())[:8000] or collection_name
     classification = await classify_document(
-        relay=relay,
+        relay=relay_c,
         title=collection_name,
         excerpt=f"Document: {collection_name}\n\n{summary}",
         existing_taxonomy=taxonomy,
-        model=settings.classification_model,
+        model=model_c,
     )
     # `.get(...) or fallback`, not a direct index: `classify_document` returns {} on an
     # unparseable payload (a real local-model outcome), and indexing here would raise

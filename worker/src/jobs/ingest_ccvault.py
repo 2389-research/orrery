@@ -12,6 +12,7 @@ from ..classifier import classify_document
 from ..config import get_settings
 from ..db import get_connection, mark_graph_dirty
 from ..summarization_relay import build_summarization_relay
+from ..model_route import resolve_model
 from ..summarization_route import resolve_summarization
 from .ccvault_reader import open_archive, list_sessions, iter_segments
 from .session_featurizer import summarize_segment, summarize_rollup, write_doc, upsert_domain
@@ -76,7 +77,8 @@ async def run_ingest_ccvault(job: dict, db_path: str) -> None:
     summ_relay = build_summarization_relay(settings)
     sum_relay, sum_model = resolve_summarization(
         settings, db_path, local_relay=relay, summ_relay=summ_relay)
-    classify_model = settings.classification_model
+    classify_relay, classify_model = resolve_model(
+        "classification", settings, db_path, local_relay=relay, summ_relay=summ_relay)
 
     arc = open_archive(archive_path)
     conn = get_connection(db_path)
@@ -116,7 +118,7 @@ async def run_ingest_ccvault(job: dict, db_path: str) -> None:
 
             # Classify the session once, on the rollup; the whole tree shares that domain.
             title = _session_title(meta)
-            cls = await classify_document(relay=relay, title=title, excerpt=rollup[:4000],
+            cls = await classify_document(relay=classify_relay, title=title, excerpt=rollup[:4000],
                                           existing_taxonomy=taxonomy, model=classify_model)
             dom = cls.get("primary_domain") or _UNCLASSIFIED_DOMAIN
             if dom not in taxonomy:

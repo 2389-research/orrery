@@ -15,6 +15,8 @@ import json
 import uuid
 
 from ..db import mark_graph_dirty, recompute_cooccurrence
+from ..model_route import db_path_of, resolve_model
+from ..summarization_relay import build_summarization_relay
 from ..classifier import classify_document
 from ..identity_filter import is_identity_noise
 from ..silo import resolve_silo_id, silo_match, kind_match
@@ -154,9 +156,11 @@ async def _classify_and_assign(conn, relay, settings, doc_id, title, content) ->
     the ingest — the graph's entities/co-occurrence do not depend on domains."""
     try:
         taxonomy = [r[0] for r in conn.execute("SELECT path FROM domains").fetchall()]
+        cls_relay, cls_model = resolve_model("classification", settings, db_path_of(conn), local_relay=relay,
+                                             summ_relay=build_summarization_relay(settings))
         classification = await classify_document(
-            relay=relay, title=title or "", excerpt=content[:2000],
-            existing_taxonomy=taxonomy, model=settings.classification_model)
+            relay=cls_relay, title=title or "", excerpt=content[:2000],
+            existing_taxonomy=taxonomy, model=cls_model)
     except Exception as e:  # noqa: BLE001 — best-effort, logged
         print(f"[upsert_document] classify skipped ({type(e).__name__}: {e})", flush=True)
         return []
