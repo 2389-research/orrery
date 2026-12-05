@@ -104,3 +104,12 @@ def test_same_later_phase_under_different_prompts_hashes_differently():
     t2 = iter_task_units([_prompt("p1", "task two", "2026-11-30T10:00:00Z")] + body, [MAIN], phase_chars=4000)
     assert t1[1]["text"] == t2[1]["text"]           # the later phase carries no prompt text
     assert t1[1]["content_hash"] != t2[1]["content_hash"]
+
+
+def test_interrupt_notice_is_not_a_new_task():
+    recs = [_prompt("p1", "refactor the gateway", "2026-11-30T10:00:00Z"),
+            _say("a1", "x" * 3000, "2026-11-30T10:01:00Z"),
+            _prompt("i1", "[Request interrupted by user for tool use]", "2026-11-30T10:02:00Z"),
+            _say("a2", "y" * 3000, "2026-11-30T10:03:00Z")]
+    units = iter_task_units(recs, [MAIN])
+    assert len(units) == 1 and units[0]["prompt"] == "refactor the gateway"
