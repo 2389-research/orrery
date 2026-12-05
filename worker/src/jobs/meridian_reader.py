@@ -194,7 +194,9 @@ _THROWAWAY = re.compile(
     r"please do|yes please|ok go|ok do it|yes go ahead|sure go ahead|great|thanks|thank you|\d)[.!?, ]*$",
     re.I)
 _NOT_PROMPT_PREFIX = ("<command-", "<local-command", "<task-notification", "<system-reminder",
-                      "<environment_context", "<user_instructions", "Caveat:")
+                      "<environment_context", "<user_instructions", "Caveat:",
+                      # Claude Code's own notice when the user hits Esc: not a new task
+                      "[Request interrupted by user")
 
 
 def _prompt_text(rec: dict) -> str | None:
