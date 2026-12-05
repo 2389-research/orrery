@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from ..auth import AuthUser, require_role
 from ..dependencies import require_writable
-from ..models import SetSummarizationRequest
+from ..models import SetModelsRequest, SetSummarizationRequest
 
 router = APIRouter()
 
@@ -190,3 +190,46 @@ async def set_workspace_summarization(
     if result is None:
         raise HTTPException(404, "Workspace not found")
     return result
+
+
+_MODEL_FIELDS = ("model_target", "summarization_target", "summarization_model", "classification_target",
+                 "classification_model", "extraction_target", "extraction_model")
+
+
+@router.put("/workspaces/{workspace_id}/models", dependencies=[Depends(require_writable)])
+async def set_workspace_models(
+    workspace_id: str,
+    req: SetModelsRequest,
+    user: AuthUser = Depends(require_role("admin")),
+):
+    """Choose where this workspace's summaries, classification and extraction run: `local`,
+    `remote`, or a named target from MODEL_TARGETS. Only names and models are stored here;
+    targets' URLs and keys stay in the environment."""
+    from ..pipeline.model_targets import load_targets
+    allowed = {"local", "remote"} | set(load_targets(os.environ))
+    asked = ([req.model_target] if req.model_target else []) + [
+        r.target for r in (req.summarization, req.classification, req.extraction) if r is not None]
+    bad = sorted({t for t in asked if t.strip().lower() not in allowed})
+    if bad:
+        raise HTTPException(400, f"unknown model target(s) {bad}; configured: {sorted(allowed)}")
+    registry = _load_registry()
+    for ws in registry:
+        if ws["id"] != workspace_id:
+            continue
+        if req.model_target is not None:
+            if req.model_target.strip():
+                ws["model_target"] = req.model_target.strip().lower()
+            else:
+                ws.pop("model_target", None)
+        for role in ("summarization", "classification", "extraction"):
+            choice = getattr(req, role)
+            if choice is None:
+                continue
+            ws[f"{role}_target"] = choice.target.strip().lower()
+            if choice.model:
+                ws[f"{role}_model"] = choice.model
+            else:
+                ws.pop(f"{role}_model", None)
+        _save_registry(registry)
+        return {k: ws.get(k) for k in _MODEL_FIELDS}
+    raise HTTPException(404, "Workspace not found")

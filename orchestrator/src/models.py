@@ -255,6 +255,22 @@ class CollectionImportRequest(BaseModel):
         return docs
 
 
+class RoleModel(BaseModel):
+    """Where one kind of model work runs for a workspace: a target name and an optional model."""
+    target: str
+    model: str | None = None
+
+
+class SetModelsRequest(BaseModel):
+    """Per-workspace model targets. `model_target` covers all three roles; a role's own entry
+    overrides it. Omitted fields are left as they are; `model_target: ""` clears the shorthand
+    and a role `model: null` clears that role's model."""
+    model_target: str | None = None
+    summarization: RoleModel | None = None
+    classification: RoleModel | None = None
+    extraction: RoleModel | None = None
+
+
 class SetSummarizationRequest(BaseModel):
     """Per-workspace summarization override. `model` null/omitted clears it."""
     target: str

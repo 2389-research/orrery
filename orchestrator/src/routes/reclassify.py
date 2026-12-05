@@ -7,6 +7,7 @@ from ..config import get_settings
 from ..dependencies import get_auth_store, require_writable, AuthStore
 from ..pipeline.excerpt import build_classification_excerpt
 from ..pipeline.classifier import classify_document
+from ..pipeline.model_route import resolve_model_for_workspace
 from ..pipeline.domain_normalizer import normalize_domain_label
 
 router = APIRouter()
@@ -17,7 +18,8 @@ async def reclassify_all(auth: AuthStore = Depends(require_writable)):
     """Re-run classification on all documents. Adds new domains without removing existing ones."""
     settings = get_settings()
     store = auth.store
-    relay = Relay.from_settings(settings)
+    relay, cls_model = resolve_model_for_workspace(
+        "classification", settings, auth.user.workspace_id, local_relay=Relay.from_settings(settings))
 
     docs = store.documents.list(limit=10000, offset=0)
     results = {"docs_processed": 0, "new_domains": [], "new_assignments": 0}
@@ -38,7 +40,7 @@ async def reclassify_all(auth: AuthStore = Depends(require_writable)):
         try:
             classification = await classify_document(
                 relay=relay, title=title, excerpt=excerpt,
-                existing_taxonomy=taxonomy, model=settings.classification_model,
+                existing_taxonomy=taxonomy, model=cls_model,
             )
         except Exception as e:
             print(f"  Skip {title}: {e}", flush=True)

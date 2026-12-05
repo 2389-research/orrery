@@ -611,6 +611,79 @@
     "title": "RepoIngestRequest",
     "type": "object"
    },
+   "RoleModel": {
+    "description": "Where one kind of model work runs for a workspace: a target name and an optional model.",
+    "properties": {
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model"
+     },
+     "target": {
+      "title": "Target",
+      "type": "string"
+     }
+    },
+    "required": [
+     "target"
+    ],
+    "title": "RoleModel",
+    "type": "object"
+   },
+   "SetModelsRequest": {
+    "description": "Per-workspace model targets. `model_target` covers all three roles; a role's own entry\noverrides it. Omitted fields are left as they are; `model_target: \"\"` clears the shorthand\nand a role `model: null` clears that role's model.",
+    "properties": {
+     "classification": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RoleModel"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "extraction": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RoleModel"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "model_target": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model Target"
+     },
+     "summarization": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RoleModel"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "title": "SetModelsRequest",
+    "type": "object"
+   },
    "SetSummarizationRequest": {
     "description": "Per-workspace summarization override. `model` null/omitted clears it.",
     "properties": {
@@ -7575,6 +7648,76 @@
      {}
     ],
     "summary": "Rename Workspace"
+   }
+  },
+  "/workspaces/{workspace_id}/models": {
+   "put": {
+    "description": "Choose where this workspace's summaries, classification and extraction run: `local`,\n`remote`, or a named target from MODEL_TARGETS. Only names and models are stored here;\ntargets' URLs and keys stay in the environment.",
+    "operationId": "set_workspace_models_workspaces__workspace_id__models_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "workspace_id",
+      "required": true,
+      "schema": {
+       "title": "Workspace Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-workspace-id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Workspace-Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SetModelsRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     },
+     {}
+    ],
+    "summary": "Set Workspace Models"
    }
   },
   "/workspaces/{workspace_id}/summarization": {

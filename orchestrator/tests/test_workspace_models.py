@@ -1,0 +1,93 @@
+# ABOUTME: PUT /workspaces/{id}/models (per-noosphere model targets) and the upload route
+# ABOUTME: classifying + extracting on the workspace's target; secrets never reach registry/response.
+
+import os
+
+import pytest
+
+import src.routes.ingest as ingest_mod
+from src.routes.workspace_routes import _load_registry, _registry_path
+
+AIBOX = {
+    "MODEL_TARGETS": "aibox2",
+    "MODEL_TARGET_AIBOX2_BACKEND": "openai",
+    "MODEL_TARGET_AIBOX2_GATEWAY_URL": "http://aibox02:8000/v1",
+    "MODEL_TARGET_AIBOX2_API_KEY": "sekrit",
+    "MODEL_TARGET_AIBOX2_MODEL": "gemma4:26b",
+}
+
+
+@pytest.fixture
+def aibox_env(monkeypatch):
+    for k, v in AIBOX.items():
+        monkeypatch.setenv(k, v)
+
+
+def _entry(wid="default"):
+    return next(w for w in _load_registry() if w["id"] == wid)
+
+
+def test_put_models_sets_shorthand_and_reads_back(test_client, aibox_env):
+    r = test_client.put("/workspaces/default/models", json={"model_target": "aibox2"})
+    assert r.status_code == 200, r.text
+    assert r.json()["model_target"] == "aibox2"
+    assert _entry()["model_target"] == "aibox2"
+
+
+def test_put_models_role_override_and_clear(test_client):
+    r = test_client.put("/workspaces/default/models",
+                        json={"extraction": {"target": "local", "model": "gemma4:e4b"}})
+    assert r.status_code == 200
+    assert _entry()["extraction_target"] == "local" and _entry()["extraction_model"] == "gemma4:e4b"
+    test_client.put("/workspaces/default/models", json={"extraction": {"target": "local", "model": None}})
+    assert "extraction_model" not in _entry()
+    test_client.put("/workspaces/default/models", json={"model_target": "local"})
+    test_client.put("/workspaces/default/models", json={"model_target": ""})
+    assert "model_target" not in _entry()
+
+
+def test_put_models_rejects_unconfigured_target(test_client, monkeypatch):
+    monkeypatch.delenv("MODEL_TARGETS", raising=False)
+    r = test_client.put("/workspaces/default/models", json={"model_target": "aibox2"})
+    assert r.status_code == 400
+    assert "local" in r.text and "remote" in r.text
+    assert "model_target" not in _entry()
+
+
+def test_put_models_never_returns_or_stores_secrets(test_client, aibox_env):
+    r = test_client.put("/workspaces/default/models",
+                        json={"model_target": "aibox2", "classification": {"target": "aibox2"}})
+    assert r.status_code == 200
+    assert "sekrit" not in r.text
+    with open(_registry_path(create=False)) as fh:
+        assert "sekrit" not in fh.read()
+
+
+def test_put_models_unknown_workspace_404(test_client):
+    assert test_client.put("/workspaces/nope/models", json={"model_target": "local"}).status_code == 404
+
+
+def test_upload_classifies_and_extracts_on_workspace_target(test_client, monkeypatch):
+    roles, used = [], []
+    sentinel = object()
+
+    def fake_resolve(role, settings, workspace_id, *, local_relay):
+        roles.append((role, workspace_id))
+        return sentinel, f"{role}-model"
+    monkeypatch.setattr(ingest_mod, "resolve_model_for_workspace", fake_resolve)
+
+    async def fake_classify(relay, title, excerpt, existing_taxonomy, model):
+        used.append(("classify", relay, model))
+        return {"primary_domain": "software/testing", "secondary_domains": []}
+
+    async def fake_extract(relay, chunks, spec, model, **kw):
+        used.append(("extract", relay, model))
+        return []
+    monkeypatch.setattr(ingest_mod, "classify_document", fake_classify)
+    monkeypatch.setattr(ingest_mod, "extract_document", fake_extract)
+
+    r = test_client.post("/ingest/text", json={"title": "t", "content": "some text to ingest"})
+    assert r.status_code == 201, r.text
+    assert {role for role, _ in roles} == {"classification", "extraction"}
+    assert ("classify", sentinel, "classification-model") in used
+    assert ("extract", sentinel, "extraction-model") in used
