@@ -100,3 +100,15 @@ async def test_extract_document_entities_defaults_to_global_model(tmp_path):
     finally:
         conn.close()
     assert rec.models == [get_settings().extraction_model, "m2"]
+
+
+def test_process_session_requires_classify_relay():
+    """Final review I2: callers must say where classification runs. A caller that omits it
+    (e.g. an older sync_tubes on rebase) fails loudly instead of quietly classifying locally."""
+    import inspect
+    import pytest
+    sig = inspect.signature(meridian._process_session)
+    p = sig.parameters["classify_relay"]
+    assert p.kind is inspect.Parameter.KEYWORD_ONLY and p.default is inspect.Parameter.empty
+    with pytest.raises(TypeError):
+        asyncio.run(meridian._process_session(None, None, "m", "c", [], None, "cid", {"session_key": "k"}))

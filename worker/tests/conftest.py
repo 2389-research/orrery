@@ -18,3 +18,12 @@ def test_db(tmp_path):
     db_path = str(tmp_path / "test.db")
     init_db(db_path)
     return db_path
+
+
+@pytest.fixture(autouse=True)
+def _fresh_model_target_caches():
+    """model_targets caches parsed targets and built relays per process; keep tests independent."""
+    from src import model_targets
+    model_targets.reset_caches()
+    yield
+    model_targets.reset_caches()

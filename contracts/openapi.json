@@ -7652,7 +7652,7 @@
   },
   "/workspaces/{workspace_id}/models": {
    "put": {
-    "description": "Choose where this workspace's summaries, classification and extraction run: `local`,\n`remote`, or a named target from MODEL_TARGETS. Only names and models are stored here;\ntargets' URLs and keys stay in the environment.",
+    "description": "Choose where this workspace's summaries, classification and extraction run: `local`,\n`remote`, or a named target from MODEL_TARGETS. Only names and models are stored here;\ntargets' URLs and keys stay in the environment. A role target of \"\" clears that role's\noverride (it inherits `model_target` again); `model_target: \"\"` clears the shorthand.",
     "operationId": "set_workspace_models_workspaces__workspace_id__models_put",
     "parameters": [
      {

@@ -74,3 +74,34 @@ def test_db_path_of(test_db):
         assert os.path.realpath(db_path_of(conn)) == os.path.realpath(test_db)
     finally:
         conn.close()
+
+
+def test_named_target_relay_built_once_across_calls(tmp_path, monkeypatch):
+    """Final review I1: each resolve_model call used to build a fresh router, so a named
+    target's Relay was rebuilt per document and its warnings repeated per document."""
+    import src.model_targets as mt
+    from src.model_route import resolve_model
+    mt.reset_caches()
+    built = []
+    real_relay = mt.Relay
+
+    def counting_relay(*a, **k):
+        built.append(k.get("backend"))
+        return real_relay(*a, **k)
+    monkeypatch.setattr(mt, "Relay", counting_relay)
+    s, db = _setup(tmp_path, {"id": WSID, "model_target": "aibox2"})
+    a = resolve_model("classification", s, db, local_relay=LOCAL, env=AIBOX)
+    b = resolve_model("extraction", s, db, local_relay=LOCAL, env=AIBOX)
+    assert a[0] is b[0] and built == ["openai"]
+
+
+def test_missing_config_warns_once_across_calls(tmp_path, caplog):
+    import src.model_targets as mt
+    from src.model_route import resolve_model
+    mt.reset_caches()
+    env = {k: v for k, v in AIBOX.items() if k != "MODEL_TARGET_AIBOX2_GATEWAY_URL"}
+    s, db = _setup(tmp_path, {"id": WSID, "model_target": "aibox2"})
+    with caplog.at_level(logging.WARNING):
+        for _ in range(5):
+            resolve_model("extraction", s, db, local_relay=LOCAL, env=env)
+    assert caplog.text.count("missing GATEWAY_URL") == 1

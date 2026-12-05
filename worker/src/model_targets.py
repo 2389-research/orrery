@@ -84,6 +84,26 @@ def load_targets(env: Mapping[str, str]) -> dict[str, TargetConfig]:
     return out
 
 
+# Process-wide caches: resolution runs per document, so targets are parsed (and their
+# warnings logged) once per environment, and each named target's relay is built once.
+_TARGETS_CACHE: dict[frozenset, dict[str, TargetConfig]] = {}
+_RELAYS: dict[tuple[str, TargetConfig], "Relay | None"] = {}
+
+
+def cached_targets(env: Mapping[str, str]) -> dict[str, TargetConfig]:
+    """load_targets, memoized on the MODEL_TARGET* part of the environment."""
+    key = frozenset((k, v) for k, v in env.items() if k.startswith("MODEL_TARGET"))
+    if key not in _TARGETS_CACHE:
+        _TARGETS_CACHE[key] = load_targets(env)
+    return _TARGETS_CACHE[key]
+
+
+def reset_caches() -> None:
+    """For tests: forget parsed targets and built relays."""
+    _TARGETS_CACHE.clear()
+    _RELAYS.clear()
+
+
 def registry_entry(registry_path: str, workspace_id: str) -> dict | None:
     """The workspace's registry entry, or None if the registry is missing, corrupt or lacks it."""
     try:
@@ -117,16 +137,16 @@ class ModelRouter:
         self.local_relay = local_relay
         self.summ_relay = summ_relay
         self.targets = targets or {}
-        self._built: dict[str, Relay | None] = {}
 
     def _default_model(self, role: str) -> str:
         return getattr(self.settings, f"{role}_model", "") or getattr(self.settings, "classification_model", "")
 
     def _relay_for(self, name: str):
-        if name not in self._built:
-            t = self.targets[name]
+        t = self.targets[name]
+        key = (name, t)
+        if key not in _RELAYS:
             try:
-                self._built[name] = Relay(
+                _RELAYS[key] = Relay(
                     backend=t.backend, gateway_url=t.gateway_url, gateway_api_key=t.api_key,
                     ollama_url=self.settings.ollama_url, reasoning_effort=t.reasoning_effort or None,
                     timeout=t.timeout_seconds or None, ollama_num_ctx=self.settings.ollama_num_ctx,
@@ -134,8 +154,8 @@ class ModelRouter:
             except Exception as e:  # noqa: BLE001 - a bad target must not break ingestion
                 logger.warning("model target %r: could not build its relay (%s); its noospheres run locally",
                                name, e)
-                self._built[name] = None
-        return self._built[name]
+                _RELAYS[key] = None
+        return _RELAYS[key]
 
     def resolve(self, role: str, entry: dict | None, workspace: str = "") -> tuple:
         target, model = choose(entry, role)

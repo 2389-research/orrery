@@ -91,3 +91,34 @@ def test_upload_classifies_and_extracts_on_workspace_target(test_client, monkeyp
     assert {role for role, _ in roles} == {"classification", "extraction"}
     assert ("classify", sentinel, "classification-model") in used
     assert ("extract", sentinel, "extraction-model") in used
+
+
+def test_remote_for_classification_or_extraction_needs_a_model(test_client):
+    """Final review: `remote` has no default model for these roles, so the global local model
+    names would be sent to the remote relay and every job would fail."""
+    r = test_client.put("/workspaces/default/models", json={"model_target": "remote"})
+    assert r.status_code == 400 and "model" in r.text
+    r = test_client.put("/workspaces/default/models", json={"extraction": {"target": "remote"}})
+    assert r.status_code == 400
+    r = test_client.put("/workspaces/default/models",
+                        json={"extraction": {"target": "remote", "model": "deepseek-4.1-flash"}})
+    assert r.status_code == 200
+    r = test_client.put("/workspaces/default/models", json={"summarization": {"target": "remote"}})
+    assert r.status_code == 200          # summaries keep the old meaning (global summarization model)
+
+
+def test_role_target_can_be_cleared_to_inherit(test_client, aibox_env):
+    test_client.put("/workspaces/default/models",
+                    json={"classification": {"target": "local", "model": "x"}})
+    r = test_client.put("/workspaces/default/models", json={"classification": {"target": ""}})
+    assert r.status_code == 200
+    assert "classification_target" not in _entry() and "classification_model" not in _entry()
+
+
+def test_whitespace_is_trimmed(test_client, aibox_env):
+    r = test_client.put("/workspaces/default/models",
+                        json={"model_target": "  ", "extraction": {"target": " aibox2 ", "model": "  gemma4:26b "}})
+    assert r.status_code == 200
+    e = _entry()
+    assert "model_target" not in e
+    assert e["extraction_target"] == "aibox2" and e["extraction_model"] == "gemma4:26b"

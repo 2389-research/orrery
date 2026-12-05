@@ -4,7 +4,7 @@
 import os
 from pathlib import Path
 
-from .model_targets import ModelRouter, load_targets, registry_entry
+from .model_targets import ModelRouter, cached_targets, registry_entry
 
 
 def db_path_of(conn) -> str:
@@ -19,5 +19,5 @@ def resolve_model(role: str, settings, db_path: str, *, local_relay, summ_relay=
     registry = os.path.join(os.path.dirname(settings.db_path), "workspaces", "registry.json")
     ws_id = Path(db_path).parent.name
     router = ModelRouter(settings, local_relay=local_relay, summ_relay=summ_relay,
-                         targets=load_targets(os.environ if env is None else env))
+                         targets=cached_targets(os.environ if env is None else env))
     return router.resolve(role, registry_entry(registry, ws_id), workspace=ws_id)

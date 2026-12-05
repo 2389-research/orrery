@@ -187,10 +187,19 @@ Each noosphere can choose where its **summaries**, **classification** and **extr
   - `PUT /workspaces/{id}/summarization` still works.
 - **Fallback.** An unknown or unbuildable target runs locally with a warning; work is never
   dropped. The orchestrator has no `SUMMARIZATION_*` relay, so `remote` there runs locally.
+- **Summarization covers more than session summaries.** Everything that goes through
+  `resolve_summarization` follows the noosphere's summarization target, including the
+  `model_target` shorthand: codesum/tracksum, meridian/ccvault/tubes summaries, stretch facets,
+  and screensaver commentary.
+- **`remote` for classification or extraction needs an explicit model.** The PUT endpoint
+  rejects it otherwise, since the global (local) model names would be sent to the remote relay.
+- **Session ingest callers must pass `classify_relay`** to `ingest_meridian._process_session`,
+  where it's a required keyword. When the tubes source (#144) merges, `sync_tubes` must resolve
+  `("classification", ...)` and pass it.
 - **Not routed:**
   - vision calls (PDF page descriptions, image extraction, image uploads), because aibox2's vLLM
     runs with vision disabled;
-  - simmer, the judges, spec evaluation, search expansion and commentary.
+  - simmer, the judges, spec evaluation, search expansion and subdomain discovery.
 
 The relay handles translation to Bedrock inference profile IDs when running in bedrock mode. For ollama and openai, model names are passed through as-is. Check `packages/orrery-relay/src/orrery_relay/backends.py` for the current mapping.
 

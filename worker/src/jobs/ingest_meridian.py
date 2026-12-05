@@ -197,7 +197,7 @@ def _invalidate_doc(conn, doc_id):
 
 async def _rederive_session(conn, relay, sum_model, fetch, collection_id, session_key, session,
                             revision, known, classify_model=None, taxonomy=None, sum_relay=None,
-                            segmentation: str = "segment", classify_relay=None) -> str:
+                            segmentation: str = "segment", *, classify_relay) -> str:
     """Memoized incremental update. LLM calls happen first (nothing written until they all
     succeed); then one transaction applies leaf/group changes and bumps last_revision."""
     agents = get_agents(fetch, session_key)
@@ -280,7 +280,7 @@ async def _rederive_session(conn, relay, sum_model, fetch, collection_id, sessio
     reclassified = session.get("lifecycle") == "ended" and final_row is not None and not final_row[0]
     if reclassified:
         tax = taxonomy if taxonomy is not None else []
-        cls = await classify_document(relay=classify_relay or relay, title=title, excerpt=session_rollup[:4000],
+        cls = await classify_document(relay=classify_relay, title=title, excerpt=session_rollup[:4000],
                                       existing_taxonomy=tax, model=classify_model)
         dom = cls.get("primary_domain") or old_dom
         if dom not in tax:
@@ -351,7 +351,7 @@ async def _rederive_session(conn, relay, sum_model, fetch, collection_id, sessio
 
 async def _process_session(conn, relay, sum_model, classify_model, taxonomy, fetch,
                            collection_id, item, sum_relay=None, segmentation: str = "segment",
-                           classify_relay=None) -> str:
+                           *, classify_relay) -> str:
     """Returns 'ingested' | 'updated' | 'skipped' | 'retry' (empty model output)."""
     session_key = item.get("session_key")
     if not session_key:
@@ -401,7 +401,7 @@ async def _process_session(conn, relay, sum_model, classify_model, taxonomy, fet
         print(f"[ingest_meridian] session {session_key}: empty rollup, will retry", flush=True)
         return "retry"
 
-    cls = await classify_document(relay=classify_relay or relay, title=title, excerpt=session_rollup[:4000],
+    cls = await classify_document(relay=classify_relay, title=title, excerpt=session_rollup[:4000],
                                   existing_taxonomy=taxonomy, model=classify_model)
     dom = cls.get("primary_domain") or _UNCLASSIFIED_DOMAIN
     if dom not in taxonomy:

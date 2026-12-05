@@ -204,32 +204,48 @@ async def set_workspace_models(
 ):
     """Choose where this workspace's summaries, classification and extraction run: `local`,
     `remote`, or a named target from MODEL_TARGETS. Only names and models are stored here;
-    targets' URLs and keys stay in the environment."""
-    from ..pipeline.model_targets import load_targets
+    targets' URLs and keys stay in the environment. A role target of "" clears that role's
+    override (it inherits `model_target` again); `model_target: ""` clears the shorthand."""
+    from ..pipeline.model_targets import choose, load_targets
     allowed = {"local", "remote"} | set(load_targets(os.environ))
-    asked = ([req.model_target] if req.model_target else []) + [
-        r.target for r in (req.summarization, req.classification, req.extraction) if r is not None]
-    bad = sorted({t for t in asked if t.strip().lower() not in allowed})
+    shorthand = req.model_target.strip().lower() if req.model_target is not None else None
+    roles = {}
+    for role in ("summarization", "classification", "extraction"):
+        c = getattr(req, role)
+        if c is not None:
+            roles[role] = (c.target.strip().lower(), (c.model or "").strip() or None)
+    bad = sorted({t for t in ([shorthand] if shorthand else []) + [t for t, _ in roles.values() if t]
+                  if t not in allowed})
     if bad:
         raise HTTPException(400, f"unknown model target(s) {bad}; configured: {sorted(allowed)}")
     registry = _load_registry()
     for ws in registry:
         if ws["id"] != workspace_id:
             continue
-        if req.model_target is not None:
-            if req.model_target.strip():
-                ws["model_target"] = req.model_target.strip().lower()
+        updated = dict(ws)
+        if shorthand is not None:
+            if shorthand:
+                updated["model_target"] = shorthand
             else:
-                ws.pop("model_target", None)
-        for role in ("summarization", "classification", "extraction"):
-            choice = getattr(req, role)
-            if choice is None:
+                updated.pop("model_target", None)
+        for role, (target, model) in roles.items():
+            if not target:                      # inherit again
+                updated.pop(f"{role}_target", None)
+                updated.pop(f"{role}_model", None)
                 continue
-            ws[f"{role}_target"] = choice.target.strip().lower()
-            if choice.model:
-                ws[f"{role}_model"] = choice.model
+            updated[f"{role}_target"] = target
+            if model:
+                updated[f"{role}_model"] = model
             else:
-                ws.pop(f"{role}_model", None)
+                updated.pop(f"{role}_model", None)
+        # `remote` has no default model for these roles: the global (local) model names would
+        # be sent to the remote relay and every job would fail. Require an explicit model.
+        needs = [r for r in ("classification", "extraction") if choose(updated, r) == ("remote", None)]
+        if needs:
+            raise HTTPException(400, f"'remote' needs an explicit model for {needs}; set e.g. "
+                                     f'{{"{needs[0]}": {{"target": "remote", "model": "<model>"}}}}')
+        ws.clear()
+        ws.update(updated)
         _save_registry(registry)
         return {k: ws.get(k) for k in _MODEL_FIELDS}
     raise HTTPException(404, "Workspace not found")
