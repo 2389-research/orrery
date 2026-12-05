@@ -292,3 +292,18 @@ def test_backfill_provenance_kind_is_mirrored():
     assert orch is not None, "backfill_provenance_kind missing from orchestrator/src/db.py"
     assert worker is not None, "backfill_provenance_kind missing from worker/src/db.py"
     assert orch == worker
+
+
+# ── model_targets.py ─────────────────────────────────────────────────────────────────────
+# Where each noosphere's summaries, classification and extraction run. The worker routes its
+# ingest jobs with it and the orchestrator its upload/reclassify routes; a one-sided edit would
+# send the same noosphere's work to different backends depending on which process did it.
+_ORCH_MODEL_TARGETS = _ROOT / "orchestrator" / "src" / "pipeline" / "model_targets.py"
+_WORKER_MODEL_TARGETS = _ROOT / "worker" / "src" / "model_targets.py"
+
+
+def test_model_targets_is_mirrored():
+    orch, worker = _below_header(_ORCH_MODEL_TARGETS), _below_header(_WORKER_MODEL_TARGETS)
+    assert orch == worker, (
+        "orchestrator/src/pipeline/model_targets.py and worker/src/model_targets.py have "
+        "diverged below their ABOUTME headers.")
