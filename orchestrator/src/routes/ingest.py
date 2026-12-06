@@ -414,6 +414,8 @@ async def ingest_directory(request: DirectoryIngestRequest, auth: AuthStore = De
         raise HTTPException(status_code=400, detail=f"Not a directory: {request.path}")
 
     store = auth.store
+    # Read once: in local mode auth.user is a shared object another request can change mid-run.
+    workspace_id = auth.user.workspace_id
     results = []
     try:
         for file_path in sorted(dir_path.rglob("*")):
@@ -430,7 +432,7 @@ async def ingest_directory(request: DirectoryIngestRequest, auth: AuthStore = De
                     content = extract_text(file_path.name, file_bytes)
                 except Exception:
                     continue
-                result = await _ingest_document(store, file_path.stem, content, str(file_path), auth.user.workspace_id)
+                result = await _ingest_document(store, file_path.stem, content, str(file_path), workspace_id)
             results.append(result)
     finally:
         store.close()

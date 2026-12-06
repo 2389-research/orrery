@@ -60,8 +60,8 @@ callers and tests keep working. It applies at the call sites that do ingestion w
 - **summaries:** the 8 worker jobs that already use the summarization route;
 - **classification:** the worker's ingest jobs (meridian/tubes, ccvault, repo, sync_repo,
   tracker runs, pdf, upsert_document) and the orchestrator's upload and reclassify routes;
-- **extraction:** `extract_batch`, `upsert_document`, the image extraction job, and the
-  orchestrator's upload route.
+- **extraction:** `extract_batch`, `upsert_document`, and the orchestrator's text upload route.
+  Image extraction is a vision call and is not routed (see Out of scope).
 
 The orchestrator gets a byte-identical mirror of the resolver, with a check in
 `test_schema_mirror.py`, the same pattern as `classifier.py` and `silo.py`.

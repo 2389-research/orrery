@@ -193,7 +193,9 @@ class ModelRouter:
             try:
                 _RELAYS[key] = Relay(
                     backend=t.backend, gateway_url=t.gateway_url, gateway_api_key=t.api_key,
-                    ollama_url=self.settings.ollama_url, reasoning_effort=t.reasoning_effort or None,
+                    # The relay ignores gateway_url for ollama: an ollama target's URL is its Ollama.
+                    ollama_url=t.gateway_url if t.backend == "ollama" else self.settings.ollama_url,
+                    reasoning_effort=t.reasoning_effort or None,
                     timeout=t.timeout_seconds or None, ollama_num_ctx=self.settings.ollama_num_ctx,
                     ollama_keep_alive=self.settings.ollama_keep_alive)
             except Exception as e:  # noqa: BLE001 - a bad target must not break ingestion

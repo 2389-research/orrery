@@ -150,3 +150,13 @@ def test_remote_relay_from_env_is_built_once():
     b = mt.cached_remote_relay(env, _settings())
     assert a is b and a._backend == "openai"
     assert mt.cached_remote_relay({}, _settings()) is None
+
+
+def test_ollama_target_posts_to_its_own_url():
+    """CodeRabbit on #145: an ollama-backend target must use its own GATEWAY_URL as the Ollama
+    address, not the global OLLAMA_URL (the relay ignores gateway_url for ollama)."""
+    env = {"MODEL_TARGETS": "gpu2", "MODEL_TARGET_GPU2_BACKEND": "ollama",
+           "MODEL_TARGET_GPU2_GATEWAY_URL": "http://gpu2:11434", "MODEL_TARGET_GPU2_MODEL": "gemma4:26b"}
+    r = ModelRouter(_settings(), local_relay=LOCAL, targets=load_targets(env))
+    relay, model = r.resolve("extraction", {"model_target": "gpu2"})
+    assert relay._ollama_url == "http://gpu2:11434" and model == "gemma4:26b"

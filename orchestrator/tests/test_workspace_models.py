@@ -146,3 +146,33 @@ def test_orchestrator_honours_remote_like_the_worker(test_client, monkeypatch):
     relay, model = resolve_model_for_workspace("classification", get_settings(), "default", local_relay=local)
     assert relay is not local and relay._backend == "openai" and model == "deepseek-4.1-flash"
     model_targets.reset_caches()
+
+
+def test_directory_ingest_keeps_its_workspace_mid_run(test_client, monkeypatch, tmp_path):
+    """CodeRabbit on #145: in local mode auth.user is a shared object another request's
+    X-Workspace-Id can change mid-run; a directory ingest must route every file by the
+    workspace it started in."""
+    from src.auth import DEV_USER
+    monkeypatch.setattr(DEV_USER, "workspace_id", DEV_USER.workspace_id)   # restored after the test
+    (tmp_path / "a.md").write_text("first file")
+    (tmp_path / "b.md").write_text("second file")
+    seen = []
+
+    def fake_resolve(role, settings, workspace_id, *, local_relay):
+        seen.append(workspace_id)
+        return object(), "m"
+    monkeypatch.setattr(ingest_mod, "resolve_model_for_workspace", fake_resolve)
+
+    async def fake_classify(relay, title, excerpt, existing_taxonomy, model):
+        from src.auth import DEV_USER
+        DEV_USER.workspace_id = "someone-else"       # another request lands mid-run
+        return {"primary_domain": "software/testing", "secondary_domains": []}
+
+    async def fake_extract(relay, chunks, spec, model, **kw):
+        return []
+    monkeypatch.setattr(ingest_mod, "classify_document", fake_classify)
+    monkeypatch.setattr(ingest_mod, "extract_document", fake_extract)
+    r = test_client.post("/ingest/directory", json={"path": str(tmp_path)})
+    assert r.status_code in (200, 201), r.text
+    # every file routed by the workspace the run started in, never the other request's
+    assert seen and len(set(seen)) == 1 and "someone-else" not in seen

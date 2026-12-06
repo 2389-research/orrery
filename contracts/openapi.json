@@ -637,7 +637,7 @@
     "type": "object"
    },
    "SetModelsRequest": {
-    "description": "Per-workspace model targets. `model_target` covers all three roles; a role's own entry\noverrides it. Omitted fields are left as they are; `model_target: \"\"` clears the shorthand\nand a role `model: null` clears that role's model.",
+    "description": "Per-workspace model targets. `model_target` covers all three roles; a role's own entry\noverrides it. Omitted top-level fields are left as they are. A supplied role object replaces\nthat role's setting: its `model` omitted or null clears the role's model, and a `target` of\n\"\" clears the role's override so it inherits `model_target` again. `model_target: \"\"`\nclears the shorthand.",
     "properties": {
      "classification": {
       "anyOf": [
