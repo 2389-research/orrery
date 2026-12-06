@@ -6,7 +6,8 @@ import os
 import pytest
 
 import src.routes.ingest as ingest_mod
-from src.routes.workspace_routes import _load_registry, _registry_path
+from src.routes import workspace_routes
+from src.routes.workspace_routes import _load_registry
 
 AIBOX = {
     "MODEL_TARGETS": "aibox2",
@@ -59,8 +60,12 @@ def test_put_models_never_returns_or_stores_secrets(test_client, aibox_env):
                         json={"model_target": "aibox2", "classification": {"target": "aibox2"}})
     assert r.status_code == 200
     assert "sekrit" not in r.text
-    with open(_registry_path(create=False)) as fh:
-        assert "sekrit" not in fh.read()
+    # Through the module attribute: conftest sandboxes the registry by patching it, and a
+    # name imported at load time would read the developer's real registry instead.
+    with open(workspace_routes._registry_path(create=False)) as fh:
+        body = fh.read()
+    assert "aibox2" in body          # it really is the registry this test just wrote
+    assert "sekrit" not in body
 
 
 def test_put_models_unknown_workspace_404(test_client):
