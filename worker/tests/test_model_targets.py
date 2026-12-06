@@ -111,3 +111,42 @@ def test_remote_without_summarization_relay_falls_back(caplog):
         assert r.resolve("classification", {"classification_target": "remote"}, workspace="w") == \
             (LOCAL, s.classification_model)
     assert "remote" in caplog.text
+
+
+# ── PR #145 review ───────────────────────────────────────────────────────────────────────
+
+def test_target_without_model_is_skipped(caplog):
+    """Without _MODEL the global local model names would be sent to the target and every call
+    would fail; treat it as not configured."""
+    env = {k: v for k, v in AIBOX.items() if k != "MODEL_TARGET_AIBOX2_MODEL"}
+    with caplog.at_level(logging.WARNING):
+        assert "aibox2" not in load_targets(env)
+    assert "MODEL" in caplog.text
+
+
+def test_unknown_backend_is_skipped(caplog):
+    with caplog.at_level(logging.WARNING):
+        assert "aibox2" not in load_targets(dict(AIBOX, MODEL_TARGET_AIBOX2_BACKEND="opnai"))
+    assert "opnai" in caplog.text
+
+
+def test_repr_hides_api_key():
+    assert "k'" not in repr(load_targets(AIBOX)["aibox2"]) and "api_key" not in repr(load_targets(AIBOX)["aibox2"])
+
+
+def test_fallback_warning_logged_once_per_workspace_role_target(caplog):
+    r = ModelRouter(_settings(), local_relay=LOCAL, targets={})
+    with caplog.at_level(logging.WARNING):
+        for _ in range(4):
+            r.resolve("extraction", {"model_target": "aibx2"}, workspace="w1")
+    assert caplog.text.count("aibx2") == 1
+
+
+def test_remote_relay_from_env_is_built_once():
+    import src.model_targets as mt
+    env = {"SUMMARIZATION_BACKEND": "openai", "SUMMARIZATION_GATEWAY_URL": "https://gw.example/v1",
+           "SUMMARIZATION_GATEWAY_API_KEY": "k"}
+    a = mt.cached_remote_relay(env, _settings())
+    b = mt.cached_remote_relay(env, _settings())
+    assert a is b and a._backend == "openai"
+    assert mt.cached_remote_relay({}, _settings()) is None

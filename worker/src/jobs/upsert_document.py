@@ -16,7 +16,6 @@ import uuid
 
 from ..db import mark_graph_dirty, recompute_cooccurrence
 from ..model_route import db_path_of, resolve_model
-from ..summarization_relay import build_summarization_relay
 from ..classifier import classify_document
 from ..identity_filter import is_identity_noise
 from ..silo import resolve_silo_id, silo_match, kind_match
@@ -156,8 +155,7 @@ async def _classify_and_assign(conn, relay, settings, doc_id, title, content) ->
     the ingest — the graph's entities/co-occurrence do not depend on domains."""
     try:
         taxonomy = [r[0] for r in conn.execute("SELECT path FROM domains").fetchall()]
-        cls_relay, cls_model = resolve_model("classification", settings, db_path_of(conn), local_relay=relay,
-                                             summ_relay=build_summarization_relay(settings))
+        cls_relay, cls_model = resolve_model("classification", settings, db_path_of(conn), local_relay=relay)
         classification = await classify_document(
             relay=cls_relay, title=title or "", excerpt=content[:2000],
             existing_taxonomy=taxonomy, model=cls_model)
@@ -329,8 +327,7 @@ async def upsert_document(conn, relay, settings, *, source_path, title, content,
     _recount_domains(conn, set(old_domain_paths) | set(assigned_domains))
 
     spec, spec_version = _load_general_spec(conn)
-    ext_relay, ext_model = resolve_model("extraction", settings, db_path_of(conn), local_relay=relay,
-                                         summ_relay=build_summarization_relay(settings))
+    ext_relay, ext_model = resolve_model("extraction", settings, db_path_of(conn), local_relay=relay)
     res = await extract_document_entities(
         conn, ext_relay, settings, model=ext_model, doc_id=doc_id, chunks=chunk_rows, spec=spec,
         spec_version=spec_version, scope="general", job_id=None,

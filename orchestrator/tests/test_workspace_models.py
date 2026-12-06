@@ -122,3 +122,22 @@ def test_whitespace_is_trimmed(test_client, aibox_env):
     e = _entry()
     assert "model_target" not in e
     assert e["extraction_target"] == "aibox2" and e["extraction_model"] == "gemma4:26b"
+
+
+def test_orchestrator_honours_remote_like_the_worker(test_client, monkeypatch):
+    """PR #145 review: uploads must classify on `remote` (SUMMARIZATION_*) like worker ingest,
+    not silently run locally, or one noosphere's docs get different models per door."""
+    from src.config import get_settings
+    from src.pipeline import model_targets
+    from src.pipeline.model_route import resolve_model_for_workspace
+    model_targets.reset_caches()
+    monkeypatch.setenv("SUMMARIZATION_BACKEND", "openai")
+    monkeypatch.setenv("SUMMARIZATION_GATEWAY_URL", "https://gw.example/v1")
+    monkeypatch.setenv("SUMMARIZATION_GATEWAY_API_KEY", "k")
+    r = test_client.put("/workspaces/default/models",
+                        json={"classification": {"target": "remote", "model": "deepseek-4.1-flash"}})
+    assert r.status_code == 200
+    local = object()
+    relay, model = resolve_model_for_workspace("classification", get_settings(), "default", local_relay=local)
+    assert relay is not local and relay._backend == "openai" and model == "deepseek-4.1-flash"
+    model_targets.reset_caches()

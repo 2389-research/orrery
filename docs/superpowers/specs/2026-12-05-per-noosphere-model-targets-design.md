@@ -82,8 +82,9 @@ It rejects a target that isn't configured (400, naming the configured ones).
 
 - Vision calls stay on their current relay: PDF page descriptions, image extraction and image
   uploads. aibox2's vLLM runs with vision disabled. (Decided during implementation.)
-- Spec simmering, the judge board, spec evaluation, the normalization judge, search query
-  expansion and commentary stay on their current relays. They're tuning and UI features, not
+- Spec simmering, the judge board, spec evaluation, the normalization judge and search query
+  expansion stay on their current relays. (Commentary and stretch facets go through the
+  summarization route, so they follow the noosphere's summarization target.) They're tuning and UI features, not
   ingestion.
 - Automatic failover between targets.
 - Per-target concurrency itself. That arrives with the `LLM_CONCURRENCY` change; this one only

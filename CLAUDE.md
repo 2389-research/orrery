@@ -185,8 +185,13 @@ Each noosphere can choose where its **summaries**, **classification** and **extr
     an optional `*_model`.
   - **Model precedence:** the role's model, then the target's `_MODEL`, then the global model.
   - `PUT /workspaces/{id}/summarization` still works.
-- **Fallback.** An unknown or unbuildable target runs locally with a warning; work is never
-  dropped. The orchestrator has no `SUMMARIZATION_*` relay, so `remote` there runs locally.
+- **Fallback.** An unknown or unbuildable target runs locally with a warning, logged once per
+  workspace, role and target; work is never dropped.
+- **Named targets must be complete.** One missing `_BACKEND`, `_GATEWAY_URL` or `_MODEL`, or
+  naming an unknown backend, is skipped at load. Otherwise the local model names would be sent
+  to it.
+- **`remote` means the same everywhere.** It is one relay per process, built from the
+  `SUMMARIZATION_*` env, and both the worker and the orchestrator's upload path use it.
 - **Summarization covers more than session summaries.** Everything that goes through
   `resolve_summarization` follows the noosphere's summarization target, including the
   `model_target` shorthand: codesum/tracksum, meridian/ccvault/tubes summaries, stretch facets,

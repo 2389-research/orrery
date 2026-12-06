@@ -24,10 +24,15 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Mapping
 
 from orrery_relay import Relay
+
+try:  # the relay's own list of backends, so an unbuildable target is caught at load
+    from orrery_relay.relay import RELAY_BACKENDS
+except ImportError:  # pragma: no cover
+    RELAY_BACKENDS = ("gateway", "bedrock", "ollama", "openai")
 
 logger = logging.getLogger("model_targets")
 
@@ -40,8 +45,8 @@ class TargetConfig:
     name: str
     backend: str
     gateway_url: str
-    api_key: str
-    model: str
+    api_key: str = field(repr=False)   # never in a repr, log line or assertion diff
+    model: str = ""
     reasoning_effort: str = ""
     timeout_seconds: float = 0.0
     concurrency: int = 0
@@ -60,8 +65,10 @@ def _num(raw: str, kind, name: str, field: str):
 
 
 def load_targets(env: Mapping[str, str]) -> dict[str, TargetConfig]:
-    """Named targets from the environment. A target missing its backend or URL is skipped
-    (with a warning), so a half-written config can't route work into a dead end."""
+    """Named targets from the environment. A target missing its backend, URL or model, or
+    naming a backend the relay doesn't know, is skipped (with a warning), so a half-written
+    config can't route work into a dead end. (Without a model, the global local model names
+    would be sent to the target and every call would fail.)"""
     out: dict[str, TargetConfig] = {}
     for raw in (env.get("MODEL_TARGETS") or "").split(","):
         name = raw.strip().lower()
@@ -71,13 +78,17 @@ def load_targets(env: Mapping[str, str]) -> dict[str, TargetConfig]:
             logger.warning("MODEL_TARGETS names %r, which is built in; ignoring it", name)
             continue
         get = lambda f: (env.get(_env_key(name, f)) or "").strip()  # noqa: E731
-        backend, url = get("BACKEND"), get("GATEWAY_URL")
-        if not backend or not url:
-            logger.warning("model target %r is missing %s; it is not available", name,
-                           " and ".join(k for k, v in (("BACKEND", backend), ("GATEWAY_URL", url)) if not v))
+        backend, url, model = get("BACKEND"), get("GATEWAY_URL"), get("MODEL")
+        missing = [k for k, v in (("BACKEND", backend), ("GATEWAY_URL", url), ("MODEL", model)) if not v]
+        if missing:
+            logger.warning("model target %r is missing %s; it is not available", name, " and ".join(missing))
+            continue
+        if backend not in RELAY_BACKENDS:
+            logger.warning("model target %r: unknown backend %r (use one of %s); it is not available",
+                           name, backend, ", ".join(RELAY_BACKENDS))
             continue
         out[name] = TargetConfig(
-            name=name, backend=backend, gateway_url=url, api_key=get("API_KEY"), model=get("MODEL"),
+            name=name, backend=backend, gateway_url=url, api_key=get("API_KEY"), model=model,
             reasoning_effort=get("REASONING_EFFORT"),
             timeout_seconds=_num(get("TIMEOUT_SECONDS"), float, name, "TIMEOUT_SECONDS"),
             concurrency=_num(get("CONCURRENCY"), int, name, "CONCURRENCY"))
@@ -88,6 +99,8 @@ def load_targets(env: Mapping[str, str]) -> dict[str, TargetConfig]:
 # warnings logged) once per environment, and each named target's relay is built once.
 _TARGETS_CACHE: dict[frozenset, dict[str, TargetConfig]] = {}
 _RELAYS: dict[tuple[str, TargetConfig], "Relay | None"] = {}
+_REMOTE: dict[frozenset, "Relay | None"] = {}
+_WARNED: set[tuple] = set()
 
 
 def cached_targets(env: Mapping[str, str]) -> dict[str, TargetConfig]:
@@ -98,10 +111,42 @@ def cached_targets(env: Mapping[str, str]) -> dict[str, TargetConfig]:
     return _TARGETS_CACHE[key]
 
 
+def cached_remote_relay(env: Mapping[str, str], settings):
+    """The built-in `remote` target: a relay from the SUMMARIZATION_* environment, built once
+    per process (None if SUMMARIZATION_BACKEND is unset or unbuildable). The worker and the
+    orchestrator both use it, so `remote` means the same thing on every path."""
+    key = frozenset((k, v) for k, v in env.items() if k.startswith("SUMMARIZATION_"))
+    if key not in _REMOTE:
+        backend = (env.get("SUMMARIZATION_BACKEND") or "").strip()
+        relay = None
+        if backend:
+            try:
+                relay = Relay(
+                    backend=backend, gateway_url=(env.get("SUMMARIZATION_GATEWAY_URL") or "").strip(),
+                    gateway_api_key=(env.get("SUMMARIZATION_GATEWAY_API_KEY") or "").strip(),
+                    ollama_url=settings.ollama_url,
+                    reasoning_effort=(env.get("SUMMARIZATION_REASONING_EFFORT") or "").strip() or None,
+                    timeout=(env.get("SUMMARIZATION_TIMEOUT_SECONDS") or "").strip() or None,
+                    ollama_num_ctx=settings.ollama_num_ctx, ollama_keep_alive=settings.ollama_keep_alive)
+            except Exception as e:  # noqa: BLE001 - a bad remote must not break ingestion
+                logger.warning("the 'remote' target (SUMMARIZATION_*) could not be built (%s)", e)
+        _REMOTE[key] = relay
+    return _REMOTE[key]
+
+
+def _warn_once(key: tuple, msg: str, *args) -> None:
+    """Fallback warnings repeat per document otherwise; say each one once per process."""
+    if key not in _WARNED:
+        _WARNED.add(key)
+        logger.warning(msg, *args)
+
+
 def reset_caches() -> None:
-    """For tests: forget parsed targets and built relays."""
+    """For tests: forget parsed targets, built relays and warnings already given."""
     _TARGETS_CACHE.clear()
     _RELAYS.clear()
+    _REMOTE.clear()
+    _WARNED.clear()
 
 
 def registry_entry(registry_path: str, workspace_id: str) -> dict | None:
@@ -165,12 +210,12 @@ class ModelRouter:
         if target == "remote":
             if self.summ_relay is not None:
                 return self.summ_relay, model or default
-            logger.warning("workspace %s wants %s on 'remote' but no SUMMARIZATION_BACKEND relay is "
-                           "configured; running locally", workspace, role)
+            _warn_once(("remote", workspace, role), "workspace %s wants %s on 'remote' but no "
+                       "SUMMARIZATION_BACKEND relay is configured; running locally", workspace, role)
             return self.local_relay, default
         if target not in self.targets:
-            logger.warning("workspace %s names model target %r for %s, which isn't configured; "
-                           "running locally", workspace, target, role)
+            _warn_once(("unknown", workspace, role, target), "workspace %s names model target %r for %s, "
+                       "which isn't configured; running locally", workspace, target, role)
             return self.local_relay, default
         relay = self._relay_for(target)
         if relay is None:

@@ -136,8 +136,7 @@ async def _repo_domain(conn, relay, settings, ws, source_config, source_id,
     root_summary = next((a["intent"] for a in artifacts if a["level"] == "repo"), "")
     taxonomy = [r[0] for r in conn.execute("SELECT path FROM domains").fetchall()]
     try:
-        relay_c, model_c = resolve_model("classification", settings, db_path_of(conn), local_relay=relay,
-                                         summ_relay=build_summarization_relay(settings))
+        relay_c, model_c = resolve_model("classification", settings, db_path_of(conn), local_relay=relay)
         classification = await classify_document(
             relay=relay_c, title=coll_path,
             excerpt=f"Repository: {coll_path}\n\n{root_summary}",
