@@ -382,6 +382,52 @@ CREATE TABLE IF NOT EXISTS meridian_cursor (
     collection_id TEXT PRIMARY KEY,
     updated_after TEXT
 );
+CREATE TABLE IF NOT EXISTS tubes_cursor (
+    collection_id TEXT PRIMARY KEY,
+    floor_ms      INTEGER
+);
+-- agent-tubes source bookkeeping (worker/src/jobs/sync_tubes.py). No line content is stored:
+-- the lake is the only copy of the raw logs; these say which bundles hold which session.
+CREATE TABLE IF NOT EXISTS tubes_streams (
+    collection_id TEXT,
+    stream_id     TEXT,
+    agent         TEXT,
+    info          TEXT,
+    session_key   TEXT,
+    contributor   TEXT,
+    host          TEXT,
+    PRIMARY KEY (collection_id, stream_id)
+);
+CREATE INDEX IF NOT EXISTS idx_tubes_streams_session ON tubes_streams(collection_id, session_key);
+CREATE TABLE IF NOT EXISTS tubes_session_bundles (
+    collection_id TEXT,
+    session_key   TEXT,
+    digest        TEXT,
+    PRIMARY KEY (collection_id, session_key, digest)
+);
+CREATE TABLE IF NOT EXISTS tubes_sessions (
+    collection_id   TEXT,
+    session_key     TEXT,
+    contributor     TEXT,
+    host            TEXT,
+    dirty           INTEGER DEFAULT 1,
+    revision        INTEGER DEFAULT 0,   -- bumped whenever a new bundle joins the session
+    last_ts         INTEGER,             -- newest line time seen (ms), for the "ended" sweep
+    attempts        INTEGER DEFAULT 0,   -- failed rebuilds since the last success
+    last_attempt_at TEXT,
+    updated_at      TEXT DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (collection_id, session_key)
+);
+CREATE TABLE IF NOT EXISTS tubes_bundles (
+    collection_id TEXT,
+    digest        TEXT,
+    status        TEXT,
+    attempts      INTEGER DEFAULT 0,
+    last_ts       INTEGER,
+    error         TEXT,
+    seen_at       TEXT DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (collection_id, digest)
+);
 CREATE TABLE IF NOT EXISTS horton_cursor (
     server_url TEXT PRIMARY KEY,
     after TEXT
