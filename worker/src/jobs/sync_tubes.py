@@ -30,6 +30,7 @@ from ..config import get_settings
 from ..db import get_connection, mark_graph_dirty
 from ..summarization_relay import build_summarization_relay
 from ..summarization_route import resolve_summarization
+from ..model_route import resolve_model
 from .ingest_meridian import SESSION_CONTENT_TYPE, _process_session
 from .tubes_lake import (Frame, LakeAuthError, LakeClient, LakePermanentError, LakeTransientError, Receipt,
                          parse_bundle)
@@ -444,6 +445,8 @@ async def run_sync_tubes(job: dict, db_path: str) -> None:
             dirty = [k for k in dirty if k in wanted]
         if config.get("session_limit"):
             dirty = dirty[:int(config["session_limit"])]
+        # Where this noosphere classifies (per-noosphere model targets; e.g. aibox2).
+        classify_relay, classify_model = resolve_model("classification", settings, db_path, local_relay=relay)
         taxonomy = [r[0] for r in conn.execute("SELECT path FROM domains")]
         counts = {"ingested": 0, "updated": 0, "skipped": 0, "retry": 0}
         for skey in dirty:
@@ -454,10 +457,11 @@ async def run_sync_tubes(job: dict, db_path: str) -> None:
                     conn, collection_id, skey, cache, now_ms=as_of,
                     allow_missing=attempts >= BUILD_WITHOUT_MISSING_AFTER)
                 outcome = await _process_session(
-                    conn, relay, sum_model, settings.classification_model, taxonomy,
+                    conn, relay, sum_model, classify_model, taxonomy,
                     session_fetch(session, agents, records), collection_id,
                     {"session_key": skey, "revision": session["revision"]},
-                    sum_relay=sum_relay, segmentation=config.get("segmentation") or "task")
+                    sum_relay=sum_relay, segmentation=config.get("segmentation") or "task",
+                    classify_relay=classify_relay)
             except LakeAuthError:
                 raise
             except Exception as e:  # noqa: BLE001 - one bad session must not block the rest

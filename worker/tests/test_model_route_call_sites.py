@@ -112,3 +112,30 @@ def test_process_session_requires_classify_relay():
     assert p.kind is inspect.Parameter.KEYWORD_ONLY and p.default is inspect.Parameter.empty
     with pytest.raises(TypeError):
         asyncio.run(meridian._process_session(None, None, "m", "c", [], None, "cid", {"session_key": "k"}))
+
+
+def test_sync_tubes_classifies_on_the_workspace_target(monkeypatch, test_db, tmp_path):
+    """Agent-tubes sessions (the motivating aibox2 noosphere) classify on the workspace's target."""
+    import src.jobs.sync_tubes as tubes
+    from tests.test_tubes_source import _Lake, _bundle, _claude, _frame
+    from tests.test_tubes_source import _setup as tubes_setup
+    lake = _Lake()
+    lake.add("b1", "claude", _bundle(
+        _frame("sA", 0, _claude("u1", "user", "build the parser", "2026-12-01T10:00:00Z")),
+        _frame("sA", 1, _claude("u2", "assistant", [{"type": "text", "text": "x" * 5000}], "2026-12-01T10:01:00Z")),
+    ), first_ts=1)
+    cid, job = tubes_setup(monkeypatch, test_db, lake, tmp_path)
+    roles, seen = [], []
+
+    def fake_resolve(role, settings, db_path, *, local_relay, summ_relay=None, env=None):
+        roles.append(role)
+        return SENTINEL, "cls-on-target"
+    monkeypatch.setattr(tubes, "resolve_model", fake_resolve)
+
+    async def recording_classify(relay, title, excerpt, existing_taxonomy, model):
+        seen.append((relay, model))
+        return {"primary_domain": "software/agents", "secondary_domains": []}
+    monkeypatch.setattr(meridian, "classify_document", recording_classify)
+    asyncio.run(tubes.run_sync_tubes(job(), test_db))
+    assert "classification" in roles
+    assert seen == [(SENTINEL, "cls-on-target")]
