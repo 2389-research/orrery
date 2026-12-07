@@ -44,16 +44,24 @@ GENERAL_SPEC = ("Extract the named entities in the text: software projects, repo
                 "files, APIs, people, organisations and concepts. Use a short type label for each.")
 
 
+def _same_lake(root_path: str | None, uri: str) -> bool:
+    return not root_path or root_path.rstrip("/") == uri.rstrip("/")
+
+
 def _collection(conn, ws, source_config: dict, source_id: str) -> str:
+    """The noosphere's tubes collection for this lake: the configured one, else the existing
+    one (sync_tubes allows one per workspace), else a new one. Never another lake's."""
     cid = source_config.get("collection_id")
-    if cid and conn.execute("SELECT 1 FROM collections WHERE id=? AND kind='tubes'", (cid,)).fetchone():
+    row = conn.execute("SELECT id, root_path FROM collections WHERE id=? AND kind='tubes'",
+                       (cid,)).fetchone() if cid else None
+    if row is None:
+        row = conn.execute("SELECT id, root_path FROM collections WHERE kind='tubes' LIMIT 1").fetchone()
+    if row is not None and not _same_lake(row[1], ws["uri"]):
+        raise ValueError(f"this noosphere's tubes collection reads {row[1]}, not {ws['uri']}; "
+                         "one agent-tubes lake per noosphere")
+    if row is not None and row[0] == cid:
         return cid
-    row = conn.execute("SELECT id, root_path FROM collections WHERE kind='tubes' LIMIT 1").fetchone()
-    if row:
-        # sync_tubes allows one lake collection per workspace; adopt it only if it's this lake.
-        if row[1] and row[1].rstrip("/") != ws["uri"].rstrip("/"):
-            raise ValueError(f"this noosphere's tubes collection reads {row[1]}, not {ws['uri']}; "
-                             "one agent-tubes lake per noosphere")
+    if row is not None:
         cid = row[0]
     else:
         cid = str(uuid.uuid4())
@@ -61,8 +69,10 @@ def _collection(conn, ws, source_config: dict, source_id: str) -> str:
             "INSERT INTO collections (id, name, path, root_path, kind, provenance_kind, document_count) "
             "VALUES (?, 'Agent sessions', ?, ?, 'tubes', ?, 0)",
             (cid, f"agent-sessions-{source_id[:8]}", ws["uri"], ws["provenance_kind"] or "agent_report"))
-    source_config["collection_id"] = cid
-    conn.execute("UPDATE watched_sources SET config_json=? WHERE id=?", (json.dumps(source_config), source_id))
+    # Set only collection_id on the config as stored now, so a PATCH that landed after this
+    # scan read the source isn't overwritten.
+    conn.execute("UPDATE watched_sources SET config_json = json_set(COALESCE(config_json, '{}'), "
+                 "'$.collection_id', ?) WHERE id=?", (cid, source_id))
     return cid
 
 

@@ -214,3 +214,35 @@ async def test_missing_token_file_is_a_clear_error(tmp_path, passes):
     with pytest.raises(ValueError, match="token_file"):
         await _scan(db)
     assert passes == []
+
+
+# ── CodeRabbit on #146 ───────────────────────────────────────────────────────────────────
+
+async def test_a_configured_collection_from_another_lake_is_refused(tmp_path, passes):
+    db = str(tmp_path / "t.db")
+    _source(db, {"token_file": "/t", "collection_id": "lakeA"})
+    conn = get_connection(db)
+    conn.execute("INSERT INTO collections (id, name, path, root_path, kind) "
+                 "VALUES ('lakeA', 'a', 'a', 'https://lake-a.example', 'tubes')")
+    conn.commit()
+    conn.close()
+    with pytest.raises(ValueError, match="lake-a"):
+        await _scan(db)
+    assert passes == []
+
+
+async def test_a_config_change_made_during_the_scan_is_kept(tmp_path, passes):
+    """Only collection_id is written back; a PATCH that landed after the scan read the source
+    (here: a new token_file) survives."""
+    db = str(tmp_path / "t.db")
+    _source(db, {"token_file": "/old"})
+    conn = get_connection(db)
+    ws = conn.execute("SELECT * FROM watched_sources WHERE id='tubes1'").fetchone()
+    stale = json.loads(ws["config_json"])
+    conn.execute("UPDATE watched_sources SET config_json=? WHERE id='tubes1'",
+                 (json.dumps({"token_file": "/new"}),))
+    conn.commit()
+    await tubes_source_mod.sync_tubes_source(conn, None, None, ws, stale, "tubes1")
+    stored = json.loads(conn.execute("SELECT config_json FROM watched_sources WHERE id='tubes1'").fetchone()[0])
+    conn.close()
+    assert stored["token_file"] == "/new" and stored["collection_id"]
