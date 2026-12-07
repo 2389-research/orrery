@@ -98,6 +98,9 @@ def _resolve_syncer(source_type: str):
     if source_type == "horton":
         from .sync_horton import sync_horton
         return sync_horton
+    if source_type == "tubes":
+        from .sync_tubes_source import sync_tubes_source
+        return sync_tubes_source
     return _sync_via_featurizer
 
 

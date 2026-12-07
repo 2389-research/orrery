@@ -163,6 +163,9 @@ async def handle_job(job: dict, db_path: str) -> None:
     elif job["type"] == "import_collection":
         from .jobs.import_collection import run_import_collection
         await run_import_collection(job, db_path)
+    elif job["type"] == "sync_tubes":
+        from .jobs.sync_tubes import run_sync_tubes
+        await run_sync_tubes(job, db_path)
     elif job["type"] == "scan_source":
         from .jobs.scan_source import run_scan_source
         await run_scan_source(job, db_path)

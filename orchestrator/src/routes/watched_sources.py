@@ -35,7 +35,7 @@ class WatchedSourceCreate(BaseModel):
         re-ingests everything. Relativization is a spine decision, tracked separately.
       - Attachments (PDF/image) are not ingested (text-only).
     """
-    type: str                      # 'vault' | 'repo'
+    type: str                      # 'vault' | 'repo' | 'horton' | 'tubes'
     uri: str
     noosphere: str | None = None
     cadence_hours: float = 24
