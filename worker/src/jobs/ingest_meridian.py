@@ -21,6 +21,7 @@ from .meridian_reader import (
 )
 from .upsert_document import _recount_collection
 from .work_unit import resolve_work_units
+from ..llm_concurrency import bounded_gather, llm_concurrency
 from .session_featurizer import summarize_segment, summarize_rollup, write_doc, upsert_domain
 
 SESSION_CONTENT_TYPE = "session_intent"
@@ -212,21 +213,30 @@ async def _rederive_session(conn, relay, sum_model, fetch, collection_id, sessio
         "WHERE session_key=?", (session_key,))}
     by_hash = {v["hash"]: v["summary"] for v in stored.values()}
 
+    # New or changed sections (one per distinct text; same text elsewhere in this session is
+    # reused) are independent, so they are summarized up to the target's concurrency at once.
+    srelay = sum_relay or relay
+    limit = llm_concurrency(srelay)
+    todo: dict[str, dict] = {}
+    for seg in segments:
+        old = stored.get((seg["agent_id"], seg["seq"]))
+        if not (old and old["hash"] == seg["content_hash"]) and seg["content_hash"] not in by_hash:
+            todo.setdefault(seg["content_hash"], seg)
+    fresh = await bounded_gather([lambda seg=seg: _summarize_unit(srelay, sum_model, ctx, seg)
+                                  for seg in todo.values()], limit)
+    for h, summ in zip(todo, fresh):
+        if not summ:
+            print(f"[ingest_meridian] session {session_key}: empty segment summary, will retry", flush=True)
+            return "retry"
+        by_hash[h] = summ
+
     plan = []  # (seg, summary, action) action: reuse | replace | new
     for seg in segments:
-        key = (seg["agent_id"], seg["seq"])
-        old = stored.get(key)
+        old = stored.get((seg["agent_id"], seg["seq"]))
         if old and old["hash"] == seg["content_hash"]:
             plan.append((seg, old["summary"], "reuse"))
-            continue
-        summ = by_hash.get(seg["content_hash"])  # same text seen elsewhere in this session
-        if summ is None:
-            summ = await _summarize_unit(sum_relay or relay, sum_model, ctx, seg)
-            if not summ:
-                print(f"[ingest_meridian] session {session_key}: empty segment summary, will retry", flush=True)
-                return "retry"
-            by_hash[seg["content_hash"]] = summ
-        plan.append((seg, summ, "replace" if old else "new"))
+        else:
+            plan.append((seg, by_hash[seg["content_hash"]], "replace" if old else "new"))
 
     by_agent: dict[str, list] = {}
     for seg, summ, _ in plan:
@@ -260,14 +270,16 @@ async def _rederive_session(conn, relay, sum_model, fetch, collection_id, sessio
     if not session_rollup:
         return "retry"
     agent_content = {}
-    for aid in by_agent_or_ancestors(by_agent, parents):
-        a = agent_by_id[aid]
-        ex = _existing_agent_doc(aid)
-        c, h = await _group_content(ex, by_agent.get(aid, []),
-                                    a.get("description") or "(no recorded activity)")
+    aids = list(by_agent_or_ancestors(by_agent, parents))
+    existing = {aid: _existing_agent_doc(aid) for aid in aids}
+    contents = await bounded_gather([
+        lambda aid=aid: _group_content(existing[aid], by_agent.get(aid, []),
+                                       agent_by_id[aid].get("description") or "(no recorded activity)")
+        for aid in aids], limit)
+    for aid, (c, h) in zip(aids, contents):
         if not c:
             return "retry"
-        agent_content[aid] = (c, h, ex)
+        agent_content[aid] = (c, h, existing[aid])
 
     dom_row = conn.execute("SELECT domain_path FROM document_domains WHERE document_id=? AND is_primary=1",
                            (group_id,)).fetchone()
@@ -377,9 +389,14 @@ async def _process_session(conn, relay, sum_model, classify_model, taxonomy, fet
     title = _session_title(session_key, session)
     ctx = f"Session project: {session.get('cwd') or '(unknown)'}"
 
+    # Units are independent: summarized up to the target's concurrency at once (results stay
+    # in segment order); at the default of 1 this is the old one-by-one loop.
+    srelay = sum_relay or relay
+    limit = llm_concurrency(srelay)
+    outs = await bounded_gather([lambda seg=seg: _summarize_unit(srelay, sum_model, ctx, seg)
+                                 for seg in segments], limit)
     summaries = []  # (segment, summary)
-    for seg in segments:
-        s = await _summarize_unit(sum_relay or relay, sum_model, ctx, seg)
+    for seg, s in zip(segments, outs):
         if not s:
             print(f"[ingest_meridian] session {session_key}: empty segment summary, will retry", flush=True)
             return "retry"
@@ -391,9 +408,12 @@ async def _process_session(conn, relay, sum_model, classify_model, taxonomy, fet
     rollup_ctx = f"{ctx}\nStarted: {session.get('started_at')}"
     rcache: dict = {}
     session_rollup = await _rollup(sum_relay or relay, sum_model, rollup_ctx, [s for _, s in summaries], rcache)
+    aids = list(by_agent)
+    rolled = await bounded_gather([lambda aid=aid: _rollup(srelay, sum_model, rollup_ctx,
+                                                          [s for _, s in by_agent[aid]], rcache)
+                                   for aid in aids], limit)
     agent_rollups = {}
-    for aid, items in by_agent.items():
-        r = await _rollup(sum_relay or relay, sum_model, rollup_ctx, [s for _, s in items], rcache)
+    for aid, r in zip(aids, rolled):
         if not r:
             return "retry"
         agent_rollups[aid] = r

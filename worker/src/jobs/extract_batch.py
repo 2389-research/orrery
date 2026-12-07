@@ -7,7 +7,8 @@ from ..db import get_connection, mark_graph_dirty, recompute_cooccurrence
 from ..model_route import resolve_model
 from ..summarization_relay import build_summarization_relay
 from ..config import get_settings
-from .upsert_document import extract_document_entities
+from .upsert_document import extract_document_entities, extraction_call
+from ..llm_concurrency import PrefetchRelay, llm_concurrency
 
 async def run_extract_batch(job: dict, db_path: str) -> None:
     settings = get_settings()
@@ -75,8 +76,24 @@ async def run_extract_batch(job: dict, db_path: str) -> None:
     seed_conn.commit()
     seed_conn.close()
 
-    for doc_row in docs:
+    # When the extraction target allows concurrency (e.g. MODEL_TARGET_AIBOX2_CONCURRENCY), fire
+    # a window of docs' chunk extractions at once, then run the unchanged sequential
+    # resolve/write pass against the prefetched responses: same calls, same DB order as a
+    # serial run, only the waiting overlaps. At 1 (the default) nothing is prefetched.
+    concurrency = llm_concurrency(ext_relay)
+    window = concurrency * 4
+    if concurrency > 1:
+        ext_relay = PrefetchRelay(ext_relay)
+
+    for i, doc_row in enumerate(docs):
         doc_id = doc_row[0]
+        if concurrency > 1 and i % window == 0:
+            pconn = get_connection(db_path)
+            calls = [extraction_call(settings, spec, r[0], ext_model) for d in docs[i:i + window]
+                     for r in pconn.execute("SELECT text FROM chunks WHERE document_id = ? "
+                                            "ORDER BY chunk_index", (d[0],))]
+            pconn.close()
+            await ext_relay.prefetch(calls, concurrency)
         conn = get_connection(db_path)
         chunks = conn.execute("SELECT id, text FROM chunks WHERE document_id = ? ORDER BY chunk_index", (doc_id,)).fetchall()
 

@@ -38,8 +38,8 @@ name aibox2, and an agent-sessions noosphere would still put its extraction load
   - `MODEL_TARGET_<N>_API_KEY`
   - `MODEL_TARGET_<N>_MODEL` (default model for every role on this target, e.g. `gemma4:26b`)
   - optional `MODEL_TARGET_<N>_REASONING_EFFORT`, `MODEL_TARGET_<N>_TIMEOUT_SECONDS`,
-    `MODEL_TARGET_<N>_CONCURRENCY` (calls in flight for that target, once concurrency support
-    lands; until then it is recorded and ignored)
+    `MODEL_TARGET_<N>_CONCURRENCY` (calls in flight at once for work sent to that target; see
+    "Concurrency" below)
 
 **Per noosphere (registry entry, no secrets):**
 
@@ -87,9 +87,27 @@ It rejects a target that isn't configured (400, naming the configured ones).
   summarization route, so they follow the noosphere's summarization target.) They're tuning and UI features, not
   ingestion.
 - Automatic failover between targets.
-- Per-target concurrency itself. That arrives with the `LLM_CONCURRENCY` change; this one only
-  carries the setting.
 - Running more than one worker.
+
+## Concurrency
+
+A GPU server like aibox2's vLLM only batches requests that are in flight together, and the
+worker used to await every call one at a time. Independent calls now run up to a limit taken
+from where they go (`worker/src/llm_concurrency.py`):
+
+- a relay built for a named target uses that target's `_CONCURRENCY`;
+- any other relay (`local`, `remote`, or a target without the setting) uses `LLM_CONCURRENCY`;
+- both default to 1, which is exactly the old one-at-a-time behaviour.
+
+So pointing the agent-sessions noosphere at aibox2 with `_CONCURRENCY=16` doesn't change how
+hard any other noosphere's work hits the Spark's Ollama.
+
+What overlaps: a session's section summaries and its per-agent rollups (new sessions and
+incremental re-derives), and batch extraction, which prefetches a window of chunk
+extractions and then runs the unchanged sequential resolve/write pass against the responses,
+so database writes happen in the same order with the same inputs as a serial run.
+Classification and the session rollup stay one call each. Sessions themselves are still
+processed one after another.
 
 ## Rollout on the Spark
 

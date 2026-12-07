@@ -66,6 +66,16 @@ def _load_general_spec(conn) -> tuple[str, int]:
     return _GENERAL_EXTRACTION_FALLBACK, 0
 
 
+def extraction_call(settings, spec: str, chunk_text_: str, model: str | None = None) -> dict:
+    """The relay.complete kwargs for extracting one chunk. One definition, so a caller that
+    prefetches responses (extract_batch, when the target allows concurrency) sends the
+    identical call and the prefetched response is found."""
+    return dict(
+        model=model or settings.extraction_model, max_tokens=4096,
+        messages=[{"role": "user", "content": f"{spec}\n\nTEXT:\n{chunk_text_}\n\nRespond with JSON only: {{\"entities\": [{{\"name\": \"...\", \"type\": \"...\"}}]}}"}],
+    )
+
+
 async def extract_document_entities(conn, relay, settings, *, doc_id, chunks, spec,
                                     spec_version, scope, job_id, doc_path,
                                     collection_name, model: str | None = None) -> dict:
@@ -84,10 +94,7 @@ async def extract_document_entities(conn, relay, settings, *, doc_id, chunks, sp
     scope_fn, scope_bind = entity_scope(conn, silo)
 
     for chunk_id, chunk_text_ in chunks:
-        response = await relay.complete(
-            model=model or settings.extraction_model, max_tokens=4096,
-            messages=[{"role": "user", "content": f"{spec}\n\nTEXT:\n{chunk_text_}\n\nRespond with JSON only: {{\"entities\": [{{\"name\": \"...\", \"type\": \"...\"}}]}}"}],
-        )
+        response = await relay.complete(**extraction_call(settings, spec, chunk_text_, model))
         text = response.text
         if text.startswith("```"):
             text = text.split("\n", 1)[1].rsplit("```", 1)[0]

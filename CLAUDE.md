@@ -179,6 +179,12 @@ Each noosphere can choose where its **summaries**, **classification** and **extr
   with `MODEL_TARGET_<N>_BACKEND`, `_GATEWAY_URL`, `_API_KEY` and `_MODEL`, plus optional
   `_REASONING_EFFORT`, `_TIMEOUT_SECONDS` and `_CONCURRENCY`. URLs and keys live only in the
   environment, never in the registry.
+- **Concurrency follows the target** (`worker/src/llm_concurrency.py`). Section summaries,
+  agent rollups and batch extraction run up to `_CONCURRENCY` calls at once on a named target;
+  every other relay uses `LLM_CONCURRENCY`; both default to 1 (the old serial behaviour). A
+  noosphere on aibox2 therefore can't flood the local Ollama. Extraction prefetches responses
+  and keeps its database writes sequential and in the serial order; don't parallelize the
+  writes.
 - **Per noosphere,** in the registry, set with `PUT /workspaces/{id}/models`:
   - `model_target` covers all three roles;
   - `summarization_target`, `classification_target` and `extraction_target` override it, each with

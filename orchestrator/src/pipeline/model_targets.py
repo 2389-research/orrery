@@ -9,7 +9,7 @@ Targets are global config (URLs and keys never live in the registry):
 - ``remote``: the SUMMARIZATION_* relay (today's per-noosphere "remote")
 - named targets from ``MODEL_TARGETS=aibox2,...`` with ``MODEL_TARGET_<N>_BACKEND``,
   ``_GATEWAY_URL``, ``_API_KEY``, ``_MODEL`` and optional ``_REASONING_EFFORT``,
-  ``_TIMEOUT_SECONDS``, ``_CONCURRENCY``
+  ``_TIMEOUT_SECONDS``, ``_CONCURRENCY`` (calls in flight at once; see llm_concurrency)
 
 A noosphere's registry entry picks one per role: the role's own field
 (``summarization_target`` / ``classification_target`` / ``extraction_target``), else the
@@ -101,6 +101,7 @@ _TARGETS_CACHE: dict[frozenset, dict[str, TargetConfig]] = {}
 _RELAYS: dict[tuple[str, TargetConfig], "Relay | None"] = {}
 _REMOTE: dict[frozenset, "Relay | None"] = {}
 _WARNED: set[tuple] = set()
+_CONCURRENCY: dict[int, int] = {}   # id(relay) -> its target's CONCURRENCY (relays live in _RELAYS)
 
 
 def cached_targets(env: Mapping[str, str]) -> dict[str, TargetConfig]:
@@ -147,6 +148,13 @@ def reset_caches() -> None:
     _RELAYS.clear()
     _REMOTE.clear()
     _WARNED.clear()
+    _CONCURRENCY.clear()
+
+
+def relay_concurrency(relay) -> int:
+    """The CONCURRENCY of the named target this relay was built for, or 0 if it has none
+    (the local and remote relays, or a target that doesn't set it)."""
+    return _CONCURRENCY.get(id(relay), 0)
 
 
 def registry_entry(registry_path: str, workspace_id: str) -> dict | None:
@@ -198,6 +206,8 @@ class ModelRouter:
                     reasoning_effort=t.reasoning_effort or None,
                     timeout=t.timeout_seconds or None, ollama_num_ctx=self.settings.ollama_num_ctx,
                     ollama_keep_alive=self.settings.ollama_keep_alive)
+                if t.concurrency > 0:
+                    _CONCURRENCY[id(_RELAYS[key])] = t.concurrency
             except Exception as e:  # noqa: BLE001 - a bad target must not break ingestion
                 logger.warning("model target %r: could not build its relay (%s); its noospheres run locally",
                                name, e)
