@@ -274,13 +274,24 @@ The worker does **not** call `refine()` (the agentic loop). It runs the decompos
 
 One worker runs one job at a time, round-robin across noospheres. A second worker can take some
 noospheres off it: `WORKER_WORKSPACES=<id>[,<id>]` on the extra worker, and
-`WORKER_EXCLUDE_WORKSPACES=<same ids>` on the main one (`worker/src/main.py:worker_dbs`). Every
-per-workspace part of the loop (job pick-up, the startup orphan reconcile, the source and judge
-sweeps, commentary) reads that one list, so the lanes must not overlap: the startup reconcile
-fails every 'running' job it can see, and scoped to the lane a restart can't fail the other
-worker's jobs. The claim (`mark_job_running`) only succeeds on a still-queued row, so a job is
-never run twice even if lanes are misconfigured. Lanes pay off when the work waits on other
-machines (aibox2, LunaRoute); two lanes both on the local Ollama just share one GPU.
+`WORKER_EXCLUDE_WORKSPACES=<same ids>` on the main one (`worker/src/main.py:worker_dbs`). Put
+these in each service's `environment:`, never the shared `.env`: a worker that both includes and
+excludes a noosphere refuses to start (`check_lanes`), and a WORKER_WORKSPACES id with no database
+is warned about.
+
+- **One list drives the loop.** Job pick-up, the source and judge sweeps, and commentary all read
+  the lane's list, so two lanes never run, schedule or judge each other's work.
+- **Claims and restarts are per worker.** Give each worker its own `WORKER_NAME` (default
+  `worker`). A claim records it in `jobs.claimed_by` and only succeeds on a still-queued row, so a
+  job never runs twice. At startup a worker fails only its own leftover `running` jobs (plus
+  unlabelled ones from before #147), so a restart can't fail another worker's job even if lanes
+  overlap by mistake.
+- **Idle-only background work is idle per worker.** The normalization judge and commentary run
+  when *that* worker had no job, not when the box is idle. Lanes pay off when the work waits on
+  other machines (aibox2, LunaRoute). A lane whose jobs run off-box can leave them on; otherwise
+  set `NORMALIZATION_JUDGE_MODE=off` and `COMMENTARY_SWEEP_ENABLED=false` on the extra worker so
+  it doesn't run them on the local GPU while the main worker is extracting.
+- The legacy flat database (`DB_PATH` itself) has no id: only the main (no-include) worker serves it.
 
 ### SQLite WAL Mode
 

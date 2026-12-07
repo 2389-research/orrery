@@ -114,7 +114,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     progress TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     started_at TIMESTAMP,
-    completed_at TIMESTAMP
+    completed_at TIMESTAMP,
+    claimed_by TEXT          -- WORKER_NAME of the worker running it (worker lanes, #147)
 );
 
 CREATE TABLE IF NOT EXISTS entity_embeddings (
@@ -765,6 +766,8 @@ def init_db(db_path: str) -> None:
             migrate_to_collections(conn)   # MUST run BEFORE the schema script — see above
             conn.executescript(SCHEMA)
             # Migrate: add columns for image support if missing
+            if "claimed_by" not in {r[1] for r in conn.execute("PRAGMA table_info(jobs)").fetchall()}:
+                conn.execute("ALTER TABLE jobs ADD COLUMN claimed_by TEXT")
             cols = {r[1] for r in conn.execute("PRAGMA table_info(documents)").fetchall()}
             if "content_type" not in cols:
                 conn.execute("ALTER TABLE documents ADD COLUMN content_type TEXT DEFAULT 'text'")

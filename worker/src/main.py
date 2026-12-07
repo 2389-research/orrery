@@ -221,6 +221,21 @@ def worker_dbs(base_db_path: str, include: str, exclude: str) -> list[str]:
             if (not inc or ws_id(p) in inc) and ws_id(p) not in exc]
 
 
+def check_lanes(include: str, exclude: str) -> None:
+    """Refuse a worker that would serve a noosphere it also excludes: it would never run that
+    noosphere's jobs, and (with a shared .env) neither would the other worker."""
+    both = sorted(_ids(include) & _ids(exclude))
+    if both:
+        raise ValueError(f"WORKER_WORKSPACES and WORKER_EXCLUDE_WORKSPACES both name {both}; set the "
+                         "exclude only on the main worker's service, not in the shared .env")
+
+
+def missing_lane_workspaces(base_db_path: str, include: str) -> list[str]:
+    """Workspace ids in WORKER_WORKSPACES that have no database (a typo, or not created yet)."""
+    have = {Path(p).parent.name for p in _find_workspace_dbs(base_db_path)}
+    return sorted(_ids(include) - have)
+
+
 async def poll_loop():
     settings = get_settings()
     print(f"Worker started, polling every {settings.worker_poll_interval}s", flush=True)
@@ -228,7 +243,14 @@ async def poll_loop():
         print(f"Worker lane: workspaces={settings.worker_workspaces or 'all'} "
               f"excluding={settings.worker_exclude_workspaces or 'none'}", flush=True)
 
+    check_lanes(settings.worker_workspaces, settings.worker_exclude_workspaces)
+    missing_warned: set[str] = set()
+
     def my_dbs():
+        for ws in set(missing_lane_workspaces(settings.db_path, settings.worker_workspaces)) - missing_warned:
+            missing_warned.add(ws)
+            print(f"WARNING: WORKER_WORKSPACES names {ws}, which has no database; this worker "
+                  f"serves nothing there until it exists", flush=True)
         return worker_dbs(settings.db_path, settings.worker_workspaces, settings.worker_exclude_workspaces)
 
     from orrery_relay import Relay
@@ -258,7 +280,7 @@ async def poll_loop():
             try:
                 init_db(db_path)
                 conn = get_connection(db_path)
-                n = reset_orphaned_jobs(conn)
+                n = reset_orphaned_jobs(conn, settings.worker_name)
                 if n:
                     print(f"reconciled {n} orphaned running job(s) in "
                           f"{Path(db_path).parent.name}", flush=True)
@@ -300,7 +322,7 @@ async def poll_loop():
                 conn = get_connection(db_path)
                 try:
                     job = pick_next_job(conn)
-                    if job and not mark_job_running(conn, job["id"]):
+                    if job and not mark_job_running(conn, job["id"], settings.worker_name):
                         job = None       # another worker claimed it first
                     if job:
                         ws_name = Path(db_path).parent.name

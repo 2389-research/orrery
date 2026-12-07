@@ -6,7 +6,7 @@ _ORPHAN_RESULT = json.dumps(
     {"error": "orphaned: the worker restarted while this job was 'running'"})
 
 
-def reset_orphaned_jobs(conn: sqlite3.Connection) -> int:
+def reset_orphaned_jobs(conn: sqlite3.Connection, claimed_by: str | None = None) -> int:
     """Fail any job left 'running' by a previous worker, and return how many.
 
     One worker processes jobs serially, so a job still 'running' at startup belongs to
@@ -21,10 +21,19 @@ def reset_orphaned_jobs(conn: sqlite3.Connection) -> int:
     cannot tell which, so it does NOT assume success. The extracted data itself is
     already committed regardless; this only settles the job row.
     """
-    cur = conn.execute(
-        "UPDATE jobs SET status = 'failed', completed_at = ?, "
-        "result = COALESCE(result, ?) WHERE status = 'running'",
-        (datetime.now(timezone.utc).isoformat(), _ORPHAN_RESULT))
+    if claimed_by is None:
+        cur = conn.execute(
+            "UPDATE jobs SET status = 'failed', completed_at = ?, "
+            "result = COALESCE(result, ?) WHERE status = 'running'",
+            (datetime.now(timezone.utc).isoformat(), _ORPHAN_RESULT))
+    else:
+        # Only this worker's own jobs (and ones claimed before claimed_by existed): with more
+        # than one worker, a restart must not fail a job another worker is running.
+        cur = conn.execute(
+            "UPDATE jobs SET status = 'failed', completed_at = ?, "
+            "result = COALESCE(result, ?) WHERE status = 'running' "
+            "AND (claimed_by IS NULL OR claimed_by = ?)",
+            (datetime.now(timezone.utc).isoformat(), _ORPHAN_RESULT, claimed_by))
     conn.commit()
     return cur.rowcount
 
@@ -35,11 +44,13 @@ def pick_next_job(conn: sqlite3.Connection) -> dict | None:
         return None
     return {"id": row[0], "type": row[1], "target": row[2], "config": row[3]}
 
-def mark_job_running(conn: sqlite3.Connection, job_id: str) -> bool:
-    """Claim a queued job. True if this call claimed it; False if it was no longer queued
-    (another worker got there first, or it already finished), so it is never run twice."""
-    cur = conn.execute("UPDATE jobs SET status = 'running', started_at = ? WHERE id = ? AND status = 'queued'",
-        (datetime.now(timezone.utc).isoformat(), job_id))
+def mark_job_running(conn: sqlite3.Connection, job_id: str, claimed_by: str | None = None) -> bool:
+    """Claim a queued job for worker `claimed_by`. True if this call claimed it; False if it was
+    no longer queued (another worker got there first, or it already finished), so it is never
+    run twice."""
+    cur = conn.execute("UPDATE jobs SET status = 'running', started_at = ?, claimed_by = ? "
+                       "WHERE id = ? AND status = 'queued'",
+        (datetime.now(timezone.utc).isoformat(), claimed_by, job_id))
     conn.commit()
     return cur.rowcount == 1
 

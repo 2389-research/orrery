@@ -59,3 +59,64 @@ def test_a_job_can_only_be_claimed_once(tmp_path):
     conn.commit()
     assert mark_job_running(conn, "j1") is False          # never re-runs a finished job
     conn.close()
+
+
+# ── review of #147 ───────────────────────────────────────────────────────────────────────
+
+import pytest  # noqa: E402
+
+from src.jobs.runner import reset_orphaned_jobs  # noqa: E402
+
+
+def _jobs_db(tmp_path):
+    db = str(tmp_path / "j.db")
+    init_db(db)
+    conn = get_connection(db)
+    for jid, by in (("mine", "tubes"), ("theirs", "worker"), ("old", None)):
+        conn.execute("INSERT INTO jobs (id, type, status, claimed_by) VALUES (?, 'scan_source', 'running', ?)",
+                     (jid, by))
+    conn.commit()
+    return conn
+
+
+def test_a_restart_only_fails_its_own_running_jobs(tmp_path):
+    """Even if lanes overlap by mistake, restarting one worker can't fail the other's job.
+    Rows claimed before this change (no claimed_by) are still cleaned up."""
+    conn = _jobs_db(tmp_path)
+    assert reset_orphaned_jobs(conn, "tubes") == 2
+    status = dict(conn.execute("SELECT id, status FROM jobs"))
+    assert status == {"mine": "failed", "theirs": "running", "old": "failed"}
+    conn.close()
+
+
+def test_the_claim_records_which_worker_took_the_job(tmp_path):
+    db = str(tmp_path / "t.db")
+    init_db(db)
+    conn = get_connection(db)
+    conn.execute("INSERT INTO jobs (id, type, status) VALUES ('j1', 'scan_source', 'queued')")
+    conn.commit()
+    assert mark_job_running(conn, "j1", "tubes") is True
+    assert conn.execute("SELECT claimed_by FROM jobs WHERE id='j1'").fetchone()[0] == "tubes"
+    conn.close()
+
+
+def test_overlapping_include_and_exclude_is_refused():
+    """WORKER_EXCLUDE_WORKSPACES landing in the shared .env would make the lane worker serve
+    nothing and the main worker skip it too: that noosphere would silently stop."""
+    with pytest.raises(ValueError, match="6c6c2fae"):
+        main_mod.check_lanes("6c6c2fae", "6c6c2fae")
+    main_mod.check_lanes("6c6c2fae", "")
+    main_mod.check_lanes("", "6c6c2fae")
+
+
+def test_a_lane_with_missing_workspaces_is_reported(tmp_path, caplog):
+    base = _layout(tmp_path)
+    assert main_mod.missing_lane_workspaces(base, "6c6c2fae, nope") == ["nope"]
+    assert main_mod.missing_lane_workspaces(base, "") == []
+
+
+def test_worker_name_comes_from_the_environment(monkeypatch):
+    monkeypatch.setenv("WORKER_NAME", "tubes")
+    assert get_settings().worker_name == "tubes"
+    monkeypatch.delenv("WORKER_NAME")
+    assert get_settings().worker_name == "worker"

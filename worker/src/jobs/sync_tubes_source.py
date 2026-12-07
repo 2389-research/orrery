@@ -100,9 +100,9 @@ async def sync_tubes_source(conn, relay, settings, ws, source_config, source_id)
     config.update({k: source_config[k] for k in PASS_OPTIONS if k in source_config})
     config.update(collection_id=collection_id, spec_id=spec_id, server=ws["uri"])
     job_id = str(uuid.uuid4())
-    conn.execute("INSERT INTO jobs (id, type, target, status, config, started_at) "
-                 "VALUES (?, 'sync_tubes', ?, 'running', ?, CURRENT_TIMESTAMP)",
-                 (job_id, collection_id, json.dumps(config)))
+    conn.execute("INSERT INTO jobs (id, type, target, status, config, started_at, claimed_by) "
+                 "VALUES (?, 'sync_tubes', ?, 'running', ?, CURRENT_TIMESTAMP, ?)",
+                 (job_id, collection_id, json.dumps(config), getattr(settings, "worker_name", None)))
     conn.commit()          # the pass opens its own connection; nothing may stay locked here
 
     try:
