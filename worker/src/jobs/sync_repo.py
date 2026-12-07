@@ -22,6 +22,7 @@ from orrery_codesum import summarize_repo_incremental, make_summarize_fn
 
 from ..classifier import classify_document
 from ..summarization_relay import build_summarization_relay
+from ..model_route import db_path_of, resolve_model
 from ..summarization_route import resolve_summarization
 from ..silo import flow_default_kind, resolve_kind
 from .upsert_document import upsert_document, _recount_collection
@@ -135,10 +136,11 @@ async def _repo_domain(conn, relay, settings, ws, source_config, source_id,
     root_summary = next((a["intent"] for a in artifacts if a["level"] == "repo"), "")
     taxonomy = [r[0] for r in conn.execute("SELECT path FROM domains").fetchall()]
     try:
+        relay_c, model_c = resolve_model("classification", settings, db_path_of(conn), local_relay=relay)
         classification = await classify_document(
-            relay=relay, title=coll_path,
+            relay=relay_c, title=coll_path,
             excerpt=f"Repository: {coll_path}\n\n{root_summary}",
-            existing_taxonomy=taxonomy, model=settings.classification_model)
+            existing_taxonomy=taxonomy, model=model_c)
         domain_path = classification.get("primary_domain") or _UNCLASSIFIED
     except Exception as e:  # noqa: BLE001 — keep the artifacts even if classification fails
         print(f"[sync_repo] classify failed ({type(e).__name__}: {e}); filing under {_UNCLASSIFIED}", flush=True)
@@ -197,7 +199,7 @@ async def sync_repo(conn, relay, settings, ws, source_config, source_id) -> dict
     # codesum traversal is synchronous and issues one blocking model call per re-summarized
     # node — run it off the event loop so the poll loop keeps ticking.
     # db_path from the live connection (syncers don't receive it) so the per-workspace
-    # summarization target can be resolved. Classification below stays on the local relay.
+    # summarization target can be resolved.
     db_path = conn.execute("PRAGMA database_list").fetchone()[2]
     relay_s, model_s = resolve_summarization(
         settings, db_path, local_relay=relay, summ_relay=build_summarization_relay(settings))

@@ -21,6 +21,7 @@ from ..pipeline.excerpt import build_classification_excerpt
 from ..pipeline.classifier import classify_document
 from ..pipeline.domain_normalizer import assign_document_domains
 from ..pipeline.extractor import extract_document
+from ..pipeline.model_route import resolve_model_for_workspace
 from ..pipeline.normalizer import normalize_entity
 from ..db import recompute_cooccurrence
 from ..pipeline.image_prep import is_image_file
@@ -57,9 +58,13 @@ def _unique_title(store, title: str) -> str:
     return f"{title} ({n})"
 
 
-async def _ingest_document(store, title: str, content: str, source_path: str | None) -> dict:
+async def _ingest_document(store, title: str, content: str, source_path: str | None,
+                           workspace_id: str | None = None) -> dict:
     settings = get_settings()
     relay = Relay.from_settings(settings)
+    # Where this workspace's classification and extraction run (per-noosphere model targets).
+    cls_relay, cls_model = resolve_model_for_workspace("classification", settings, workspace_id, local_relay=relay)
+    ext_relay, ext_model = resolve_model_for_workspace("extraction", settings, workspace_id, local_relay=relay)
 
     # Dedup: skip if document with same content hash already exists
     content_hash = hashlib.sha256(content.encode()).hexdigest()
@@ -102,8 +107,8 @@ async def _ingest_document(store, title: str, content: str, source_path: str | N
     taxonomy = store.domains.get_all_paths()
 
     classification = await classify_document(
-        relay=relay, title=title, excerpt=excerpt,
-        existing_taxonomy=taxonomy, model=settings.classification_model,
+        relay=cls_relay, title=title, excerpt=excerpt,
+        existing_taxonomy=taxonomy, model=cls_model,
     )
 
     domains = assign_document_domains(store, doc_id, classification)
@@ -118,7 +123,7 @@ async def _ingest_document(store, title: str, content: str, source_path: str | N
     extraction_pass = "general_simmered" if spec else "general"
 
     entities = await extract_document(
-        relay=relay, chunks=chunks, spec=spec_content, model=settings.extraction_model,
+        relay=ext_relay, chunks=chunks, spec=spec_content, model=ext_model,
     )
     for entity in entities:
         entity_id = normalize_entity(store, entity["name"], entity["type"], silo=None)
@@ -150,8 +155,8 @@ async def _ingest_document(store, title: str, content: str, source_path: str | N
             if domain_spec and domain_spec.id not in seen_specs:
                 seen_specs.add(domain_spec.id)
                 d_entities = await extract_document(
-                    relay=relay, chunks=chunks,
-                    spec=domain_spec.spec_content, model=settings.extraction_model,
+                    relay=ext_relay, chunks=chunks,
+                    spec=domain_spec.spec_content, model=ext_model,
                 )
                 for entity in d_entities:
                     entity_id = normalize_entity(store, entity["name"], entity["type"], silo=None)
@@ -377,7 +382,7 @@ async def ingest_file(
             doc_path = os.path.join(settings.documents_dir, f"{uuid.uuid4()}_{title}")
             with open(doc_path, "wb") as f:
                 f.write(file_bytes)
-            result = await _ingest_document(store, title, content, doc_path)
+            result = await _ingest_document(store, title, content, doc_path, auth.user.workspace_id)
     finally:
         store.close()
     doc_id = result.get("document_id") if isinstance(result, dict) else getattr(result, "document_id", None)
@@ -396,7 +401,7 @@ async def ingest_text(request: TextIngestRequest, auth: AuthStore = Depends(requ
     no raw artifact)."""
     store = auth.store
     try:
-        result = await _ingest_document(store, request.title, request.content, None)
+        result = await _ingest_document(store, request.title, request.content, None, auth.user.workspace_id)
     finally:
         store.close()
     return result
@@ -409,6 +414,8 @@ async def ingest_directory(request: DirectoryIngestRequest, auth: AuthStore = De
         raise HTTPException(status_code=400, detail=f"Not a directory: {request.path}")
 
     store = auth.store
+    # Read once: in local mode auth.user is a shared object another request can change mid-run.
+    workspace_id = auth.user.workspace_id
     results = []
     try:
         for file_path in sorted(dir_path.rglob("*")):
@@ -425,7 +432,7 @@ async def ingest_directory(request: DirectoryIngestRequest, auth: AuthStore = De
                     content = extract_text(file_path.name, file_bytes)
                 except Exception:
                     continue
-                result = await _ingest_document(store, file_path.stem, content, str(file_path))
+                result = await _ingest_document(store, file_path.stem, content, str(file_path), workspace_id)
             results.append(result)
     finally:
         store.close()

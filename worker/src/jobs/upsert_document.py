@@ -15,6 +15,7 @@ import json
 import uuid
 
 from ..db import mark_graph_dirty, recompute_cooccurrence
+from ..model_route import db_path_of, resolve_model
 from ..classifier import classify_document
 from ..identity_filter import is_identity_noise
 from ..silo import resolve_silo_id, silo_match, kind_match
@@ -65,9 +66,19 @@ def _load_general_spec(conn) -> tuple[str, int]:
     return _GENERAL_EXTRACTION_FALLBACK, 0
 
 
+def extraction_call(settings, spec: str, chunk_text_: str, model: str | None = None) -> dict:
+    """The relay.complete kwargs for extracting one chunk. One definition, so a caller that
+    prefetches responses (extract_batch, when the target allows concurrency) sends the
+    identical call and the prefetched response is found."""
+    return dict(
+        model=model or settings.extraction_model, max_tokens=4096,
+        messages=[{"role": "user", "content": f"{spec}\n\nTEXT:\n{chunk_text_}\n\nRespond with JSON only: {{\"entities\": [{{\"name\": \"...\", \"type\": \"...\"}}]}}"}],
+    )
+
+
 async def extract_document_entities(conn, relay, settings, *, doc_id, chunks, spec,
                                     spec_version, scope, job_id, doc_path,
-                                    collection_name) -> dict:
+                                    collection_name, model: str | None = None) -> dict:
     """Extract entities from each chunk, resolve/dedupe against merge_map + existing
     entities, and write entity_sources. Factored verbatim from extract_batch so both
     the batch path and upsert_document share ONE extraction implementation.
@@ -83,10 +94,7 @@ async def extract_document_entities(conn, relay, settings, *, doc_id, chunks, sp
     scope_fn, scope_bind = entity_scope(conn, silo)
 
     for chunk_id, chunk_text_ in chunks:
-        response = await relay.complete(
-            model=settings.extraction_model, max_tokens=4096,
-            messages=[{"role": "user", "content": f"{spec}\n\nTEXT:\n{chunk_text_}\n\nRespond with JSON only: {{\"entities\": [{{\"name\": \"...\", \"type\": \"...\"}}]}}"}],
-        )
+        response = await relay.complete(**extraction_call(settings, spec, chunk_text_, model))
         text = response.text
         if text.startswith("```"):
             text = text.split("\n", 1)[1].rsplit("```", 1)[0]
@@ -154,9 +162,10 @@ async def _classify_and_assign(conn, relay, settings, doc_id, title, content) ->
     the ingest — the graph's entities/co-occurrence do not depend on domains."""
     try:
         taxonomy = [r[0] for r in conn.execute("SELECT path FROM domains").fetchall()]
+        cls_relay, cls_model = resolve_model("classification", settings, db_path_of(conn), local_relay=relay)
         classification = await classify_document(
-            relay=relay, title=title or "", excerpt=content[:2000],
-            existing_taxonomy=taxonomy, model=settings.classification_model)
+            relay=cls_relay, title=title or "", excerpt=content[:2000],
+            existing_taxonomy=taxonomy, model=cls_model)
     except Exception as e:  # noqa: BLE001 — best-effort, logged
         print(f"[upsert_document] classify skipped ({type(e).__name__}: {e})", flush=True)
         return []
@@ -325,8 +334,9 @@ async def upsert_document(conn, relay, settings, *, source_path, title, content,
     _recount_domains(conn, set(old_domain_paths) | set(assigned_domains))
 
     spec, spec_version = _load_general_spec(conn)
+    ext_relay, ext_model = resolve_model("extraction", settings, db_path_of(conn), local_relay=relay)
     res = await extract_document_entities(
-        conn, relay, settings, doc_id=doc_id, chunks=chunk_rows, spec=spec,
+        conn, ext_relay, settings, model=ext_model, doc_id=doc_id, chunks=chunk_rows, spec=spec,
         spec_version=spec_version, scope="general", job_id=None,
         doc_path=(title or ""), collection_name="")
 

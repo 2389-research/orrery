@@ -169,6 +169,49 @@ gemma4:e4b      # extraction, clerk (8B dense, good at structured output)
 
 `SUMMARIZATION_MODEL` (`settings.summarization_model`) is the model for summaries and generation: codesum/tracksum, meridian/ccvault segment + rollup, stretch facets, and commentary. It defaults to `CLASSIFICATION_MODEL` when unset. Entity extraction stays on `EXTRACTION_MODEL`. A source-scan test (`worker/tests/test_summarization_model_routing.py`) enforces the split.
 
+### Per-noosphere model targets
+
+Each noosphere can choose where its **summaries**, **classification** and **extraction** run
+(`worker/src/model_targets.py`, mirrored byte-identical in `orchestrator/src/pipeline/`).
+
+- **Targets.** `local` means the main relay and global models: the default, today's behaviour.
+  `remote` means the `SUMMARIZATION_*` relay. Named targets come from `MODEL_TARGETS=aibox2,...`,
+  with `MODEL_TARGET_<N>_BACKEND`, `_GATEWAY_URL`, `_API_KEY` and `_MODEL`, plus optional
+  `_REASONING_EFFORT`, `_TIMEOUT_SECONDS` and `_CONCURRENCY`. URLs and keys live only in the
+  environment, never in the registry.
+- **Concurrency follows the target** (`worker/src/llm_concurrency.py`). Section summaries,
+  agent rollups and batch extraction run up to `_CONCURRENCY` calls at once on a named target;
+  every other relay uses `LLM_CONCURRENCY`; both default to 1 (the old serial behaviour). A
+  noosphere on aibox2 therefore can't flood the local Ollama. Extraction prefetches responses
+  and keeps its database writes sequential and in the serial order; don't parallelize the
+  writes.
+- **Per noosphere,** in the registry, set with `PUT /workspaces/{id}/models`:
+  - `model_target` covers all three roles;
+  - `summarization_target`, `classification_target` and `extraction_target` override it, each with
+    an optional `*_model`.
+  - **Model precedence:** the role's model, then the target's `_MODEL`, then the global model.
+  - `PUT /workspaces/{id}/summarization` still works.
+- **Fallback.** An unknown or unbuildable target runs locally with a warning, logged once per
+  workspace, role and target; work is never dropped.
+- **Named targets must be complete.** One missing `_BACKEND`, `_GATEWAY_URL` or `_MODEL`, or
+  naming an unknown backend, is skipped at load. Otherwise the local model names would be sent
+  to it.
+- **`remote` means the same everywhere.** It is one relay per process, built from the
+  `SUMMARIZATION_*` env, and both the worker and the orchestrator's upload path use it.
+- **Summarization covers more than session summaries.** Everything that goes through
+  `resolve_summarization` follows the noosphere's summarization target, including the
+  `model_target` shorthand: codesum/tracksum, meridian/ccvault/tubes summaries, stretch facets,
+  and screensaver commentary.
+- **`remote` for classification or extraction needs an explicit model.** The PUT endpoint
+  rejects it otherwise, since the global (local) model names would be sent to the remote relay.
+- **Session ingest callers must pass `classify_relay`** to `ingest_meridian._process_session`,
+  where it's a required keyword. When the tubes source (#144) merges, `sync_tubes` must resolve
+  `("classification", ...)` and pass it.
+- **Not routed:**
+  - vision calls (PDF page descriptions, image extraction, image uploads), because aibox2's vLLM
+    runs with vision disabled;
+  - simmer, the judges, spec evaluation, search expansion and subdomain discovery.
+
 The relay handles translation to Bedrock inference profile IDs when running in bedrock mode. For ollama and openai, model names are passed through as-is. Check `packages/orrery-relay/src/orrery_relay/backends.py` for the current mapping.
 
 ### Two Deployment Tiers

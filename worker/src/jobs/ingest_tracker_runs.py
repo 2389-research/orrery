@@ -16,6 +16,7 @@ from ..classifier import classify_document
 from ..config import get_settings
 from ..db import get_connection, mark_graph_dirty
 from ..summarization_relay import build_summarization_relay
+from ..model_route import resolve_model
 from ..summarization_route import resolve_summarization
 from ..silo import flow_default_kind, resolve_kind
 
@@ -216,6 +217,8 @@ def _load_bundles(config: dict, relay, settings, db_path: str | None = None) -> 
 async def run_ingest_tracker_runs(job: dict, db_path: str) -> None:
     settings = get_settings()
     relay = Relay.from_settings(settings)
+    relay_c, model_c = resolve_model("classification", settings, db_path, local_relay=relay,
+                                     summ_relay=build_summarization_relay(settings))
 
     config = json.loads(job["config"]) if job["config"] else {}
     spec_id = config["spec_id"]
@@ -256,8 +259,8 @@ async def run_ingest_tracker_runs(job: dict, db_path: str) -> None:
         label = run["run_label"]
         excerpt = f"Run {label} — problem spec\n\n{_spec_text(run)[:4000]}"
         cls = await classify_document(
-            relay=relay, title=label, excerpt=excerpt,
-            existing_taxonomy=taxonomy, model=settings.classification_model,
+            relay=relay_c, title=label, excerpt=excerpt,
+            existing_taxonomy=taxonomy, model=model_c,
         )
         run_domain[label] = cls["primary_domain"]
         if cls["primary_domain"] not in taxonomy:

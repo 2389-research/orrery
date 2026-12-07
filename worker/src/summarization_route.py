@@ -1,5 +1,6 @@
 # ABOUTME: Per-workspace decision: summarize on the local relay or the remote (LunaRoute) one.
 # ABOUTME: Reads summarization_target/summarization_model from workspaces/registry.json; fails silent to local.
+# (resolve_summarization delegates to model_route.resolve_model; see model_targets.py.)
 
 import json
 import logging
@@ -32,15 +33,16 @@ def workspace_summarization_config(base_db_path: str, db_path: str) -> dict:
 
 
 def resolve_summarization(settings, db_path: str, *, local_relay, summ_relay):
-    cfg = workspace_summarization_config(settings.db_path, db_path)
-    if cfg["target"] == "remote":
-        if summ_relay is not None:
-            return summ_relay, cfg["model"] or settings.summarization_model
-        # Fall back with the DEFAULT model: the workspace's override names a remote model
-        # (e.g. deepseek-4.1-flash) that the local relay cannot serve.
+    """Summarization's (relay, model) for a workspace. Kept for existing callers: it is now
+    resolve_model("summarization", ...), so it also honours the model_target shorthand and
+    named targets (model_targets.py), with unchanged behaviour for local/remote."""
+    from .model_route import resolve_model
+    if summ_relay is None and workspace_summarization_config(settings.db_path, db_path)["target"] == "remote":
+        # Same warning, from the same logger, as before named targets existed (operators'
+        # log filters and test_summarization_route pin it).
         logger.warning(
             "workspace %s wants remote summarization but no summarization relay is "
             "configured; falling back to local on %s",
             Path(db_path).parent.name, settings.summarization_model)
         return local_relay, settings.summarization_model
-    return local_relay, cfg["model"] or settings.summarization_model
+    return resolve_model("summarization", settings, db_path, local_relay=local_relay, summ_relay=summ_relay)
