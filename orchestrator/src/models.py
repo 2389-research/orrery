@@ -266,8 +266,11 @@ class SetModelsRequest(BaseModel):
     overrides it. Omitted top-level fields are left as they are. A supplied role object replaces
     that role's setting: its `model` omitted or null clears the role's model, and a `target` of
     "" clears the role's override so it inherits `model_target` again. `model_target: ""`
-    clears the shorthand."""
+    clears the shorthand. `fallback_target` (optional `fallback_model`) is where a call goes when
+    the chosen target errors, returns nothing or is too slow; "" clears it."""
     model_target: str | None = None
+    fallback_target: str | None = None
+    fallback_model: str | None = None
     summarization: RoleModel | None = None
     classification: RoleModel | None = None
     extraction: RoleModel | None = None

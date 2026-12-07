@@ -193,7 +193,8 @@ async def set_workspace_summarization(
 
 
 _MODEL_FIELDS = ("model_target", "summarization_target", "summarization_model", "classification_target",
-                 "classification_model", "extraction_target", "extraction_model")
+                 "classification_model", "extraction_target", "extraction_model", "fallback_target",
+                 "fallback_model")
 
 
 @router.put("/workspaces/{workspace_id}/models", dependencies=[Depends(require_writable)])
@@ -209,12 +210,14 @@ async def set_workspace_models(
     from ..pipeline.model_targets import choose, load_targets
     allowed = {"local", "remote"} | set(load_targets(os.environ))
     shorthand = req.model_target.strip().lower() if req.model_target is not None else None
+    fallback = req.fallback_target.strip().lower() if req.fallback_target is not None else None
     roles = {}
     for role in ("summarization", "classification", "extraction"):
         c = getattr(req, role)
         if c is not None:
             roles[role] = (c.target.strip().lower(), (c.model or "").strip() or None)
-    bad = sorted({t for t in ([shorthand] if shorthand else []) + [t for t, _ in roles.values() if t]
+    bad = sorted({t for t in ([shorthand] if shorthand else []) + ([fallback] if fallback else [])
+                  + [t for t, _ in roles.values() if t]
                   if t not in allowed})
     if bad:
         raise HTTPException(400, f"unknown model target(s) {bad}; configured: {sorted(allowed)}")
@@ -228,6 +231,17 @@ async def set_workspace_models(
                 updated["model_target"] = shorthand
             else:
                 updated.pop("model_target", None)
+        if fallback is not None:
+            if fallback:
+                updated["fallback_target"] = fallback
+            else:
+                updated.pop("fallback_target", None)
+                updated.pop("fallback_model", None)
+        if req.fallback_model is not None and fallback != "":
+            if req.fallback_model.strip():
+                updated["fallback_model"] = req.fallback_model.strip()
+            else:
+                updated.pop("fallback_model", None)
         for role, (target, model) in roles.items():
             if not target:                      # inherit again
                 updated.pop(f"{role}_target", None)
