@@ -193,11 +193,16 @@ Each noosphere can choose where its **summaries**, **classification** and **extr
   - `PUT /workspaces/{id}/summarization` still works.
 - **Fallback.** An unknown or unbuildable target runs locally with a warning, logged once per
   workspace, role and target; work is never dropped.
-- **Fallback target, per noosphere.** `fallback_target` (optional `fallback_model`, set with
-  `PUT /workspaces/{id}/models`) catches a target that's down: a call that errors, returns
-  nothing, or takes longer than `MODEL_FALLBACK_AFTER_SECONDS` (90) runs on the fallback, and the
-  target is skipped for `MODEL_FALLBACK_COOLDOWN_SECONDS` (300) across the process. Clover uses
-  `remote` (LunaRoute) with `fallback_target: local`. Unset = no fallback, as before.
+- **Fallback target, per noosphere.** `fallback_target` (optional `fallback_model`, which applies
+  to every role; set with `PUT /workspaces/{id}/models`) catches a target that's failing: a call
+  that errors or returns nothing runs on the fallback. Only outage-type failures (timeout,
+  connection error, 429, 5xx) put that target + model in cooldown for
+  `MODEL_FALLBACK_COOLDOWN_SECONDS` (300), process-wide; a 400/404 or empty answer falls back
+  for that call only, so one noosphere's bad model name can't reroute another's traffic. No
+  wall-clock cutoff by default (`MODEL_FALLBACK_AFTER_SECONDS` empty/0): the target's relay
+  timeout decides, so a healthy-but-slow call isn't redone on the local GPU. `complete_sync`
+  (codesum, tracksum) falls back too. During cooldown, concurrency follows the fallback.
+  Clover uses `remote` (LunaRoute) with `fallback_target: local`. Unset = no fallback.
 - **Named targets must be complete.** One missing `_BACKEND`, `_GATEWAY_URL` or `_MODEL`, or
   naming an unknown backend, is skipped at load. Otherwise the local model names would be sent
   to it.

@@ -637,7 +637,7 @@
     "type": "object"
    },
    "SetModelsRequest": {
-    "description": "Per-workspace model targets. `model_target` covers all three roles; a role's own entry\noverrides it. Omitted top-level fields are left as they are. A supplied role object replaces\nthat role's setting: its `model` omitted or null clears the role's model, and a `target` of\n\"\" clears the role's override so it inherits `model_target` again. `model_target: \"\"`\nclears the shorthand. `fallback_target` (optional `fallback_model`) is where a call goes when\nthe chosen target errors, returns nothing or is too slow; \"\" clears it.",
+    "description": "Per-workspace model targets. `model_target` covers all three roles; a role's own entry\noverrides it. Omitted top-level fields are left as they are. A supplied role object replaces\nthat role's setting: its `model` omitted or null clears the role's model, and a `target` of\n\"\" clears the role's override so it inherits `model_target` again. `model_target: \"\"`\nclears the shorthand. `fallback_target` (optional `fallback_model`) is where a call goes when\nthe chosen target fails or returns nothing; \"\" clears it (and its model). `fallback_model`\napplies to every role (default: each role's model on the fallback target).",
     "properties": {
      "classification": {
       "anyOf": [

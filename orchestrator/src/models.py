@@ -267,7 +267,8 @@ class SetModelsRequest(BaseModel):
     that role's setting: its `model` omitted or null clears the role's model, and a `target` of
     "" clears the role's override so it inherits `model_target` again. `model_target: ""`
     clears the shorthand. `fallback_target` (optional `fallback_model`) is where a call goes when
-    the chosen target errors, returns nothing or is too slow; "" clears it."""
+    the chosen target fails or returns nothing; "" clears it (and its model). `fallback_model`
+    applies to every role (default: each role's model on the fallback target)."""
     model_target: str | None = None
     fallback_target: str | None = None
     fallback_model: str | None = None

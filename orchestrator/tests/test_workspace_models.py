@@ -190,3 +190,9 @@ def test_fallback_target_set_read_back_and_cleared(test_client):
     assert _entry()["fallback_model"] == "gemma4:e4b"
     test_client.put("/workspaces/default/models", json={"fallback_target": ""})
     assert "fallback_target" not in _entry() and "fallback_model" not in _entry()
+
+
+def test_fallback_model_needs_a_fallback_target(test_client):
+    r = test_client.put("/workspaces/default/models", json={"fallback_model": "gemma4:e4b"})
+    assert r.status_code == 400 and "fallback_target" in r.text
+    assert "fallback_model" not in _entry()

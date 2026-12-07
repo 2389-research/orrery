@@ -252,6 +252,8 @@ async def set_workspace_models(
                 updated[f"{role}_model"] = model
             else:
                 updated.pop(f"{role}_model", None)
+        if updated.get("fallback_model") and not updated.get("fallback_target"):
+            raise HTTPException(400, "fallback_model needs a fallback_target (it is the model used there)")
         # `remote` has no default model for these roles: the global (local) model names would
         # be sent to the remote relay and every job would fail. Require an explicit model.
         needs = [r for r in ("classification", "extraction") if choose(updated, r) == ("remote", None)]

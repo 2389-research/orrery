@@ -18,17 +18,42 @@ def _settings():
                            ollama_num_ctx=32768, ollama_keep_alive="30m")
 
 
+class ReadTimeout(Exception):
+    """Named like httpx's: a transport failure, i.e. the target is down."""
+
+
+class _Status(Exception):
+    def __init__(self, code):
+        super().__init__(f"HTTP {code}")
+        self.response = SimpleNamespace(status_code=code)
+
+
 class _Relay:
-    def __init__(self, name, *, fail=False, empty=False, delay=0.0):
+    def __init__(self, name, *, fail=False, empty=False, delay=0.0, error=None):
         self.name, self.fail, self.empty, self.delay, self.calls = name, fail, empty, delay, []
+        self.error = error
+
+    def _answer(self, kw):
+        self.calls.append(kw["model"])
+        if self.error is not None:
+            raise self.error
+        if self.fail:
+            raise ReadTimeout(f"{self.name} down")
+        return SimpleNamespace(text="" if self.empty else f"{self.name}:{kw['model']}")
 
     async def complete(self, **kw):
-        self.calls.append(kw["model"])
         if self.delay:
             await asyncio.sleep(self.delay)
+        return self._answer(kw)
+
+    def complete_sync(self, **kw):
+        return self._answer(kw)
+
+    async def complete_structured(self, **kw):
+        self.calls.append(kw["model"])
         if self.fail:
-            raise RuntimeError(f"{self.name} down")
-        return SimpleNamespace(text="" if self.empty else f"{self.name}:{kw['model']}")
+            raise ReadTimeout("down")
+        return {} if self.empty else {"by": self.name}
 
 
 CLOVER = {"summarization_target": "remote", "summarization_model": "deepseek-4.1-flash",
@@ -122,5 +147,87 @@ def test_an_unavailable_fallback_is_skipped():
 def test_both_failing_raises_the_fallbacks_error():
     local, remote = _Relay("local", fail=True), _Relay("remote", fail=True)
     relay, model = _resolve(CLOVER, remote, local)
-    with pytest.raises(RuntimeError, match="local down"):
+    with pytest.raises(ReadTimeout, match="local down"):
         asyncio.run(relay.complete(model=model, messages=[]))
+
+
+# ── review of #148 ───────────────────────────────────────────────────────────────────────
+
+def test_no_wall_clock_cutoff_by_default():
+    """A healthy-but-slow call (an 8k-token facet batch) is waited for, not cut and redone on
+    the local GPU; the relay's own timeout decides when the target has failed."""
+    assert mt.FALLBACK_AFTER_SECONDS is None
+    local, remote = _Relay("local"), _Relay("remote", delay=0.1)
+    relay, model = _resolve(CLOVER, remote, local)
+    assert asyncio.run(relay.complete(model=model, messages=[])).text == "remote:deepseek-4.1-flash"
+
+
+def test_zero_or_negative_cutoff_means_none(monkeypatch):
+    monkeypatch.setenv("MODEL_FALLBACK_AFTER_SECONDS", "0")
+    assert mt._cutoff_from_env() is None
+    monkeypatch.setenv("MODEL_FALLBACK_AFTER_SECONDS", "-5")
+    assert mt._cutoff_from_env() is None
+    monkeypatch.setenv("MODEL_FALLBACK_AFTER_SECONDS", "240")
+    assert mt._cutoff_from_env() == 240.0
+
+
+def test_a_request_error_falls_back_for_that_call_only():
+    """A 400/404 (bad model name, context too long) or an empty answer isn't an outage: that
+    call uses the fallback, but the target isn't put in cooldown for everyone else."""
+    for remote in (_Relay("remote", error=_Status(400)), _Relay("remote", empty=True),
+                   _Relay("remote", error=ValueError("bad"))):
+        mt.reset_caches()
+        local = _Relay("local")
+        relay, model = _resolve(CLOVER, remote, local)
+        asyncio.run(relay.complete(model=model, messages=[]))
+        asyncio.run(relay.complete(model=model, messages=[]))
+        assert len(remote.calls) == 2 and len(local.calls) == 2
+
+
+def test_server_errors_and_rate_limits_start_the_cooldown():
+    for err in (_Status(503), _Status(429), ReadTimeout("x"), TimeoutError()):
+        mt.reset_caches()
+        local, remote = _Relay("local"), _Relay("remote", error=err)
+        relay, model = _resolve(CLOVER, remote, local)
+        asyncio.run(relay.complete(model=model, messages=[]))
+        asyncio.run(relay.complete(model=model, messages=[]))
+        assert len(remote.calls) == 1, err
+
+
+def test_cooldown_is_per_target_and_model():
+    """One noosphere's model failing doesn't reroute another noosphere's working model on the
+    same target."""
+    local, remote = _Relay("local"), _Relay("remote", fail=True)
+    relay, model = _resolve(CLOVER, remote, local)
+    asyncio.run(relay.complete(model=model, messages=[]))
+    other, other_model = _resolve(dict(CLOVER, summarization_model="other-model"), remote, local)
+    remote.fail = False
+    assert asyncio.run(other.complete(model=other_model, messages=[])).text == "remote:other-model"
+
+
+def test_complete_sync_falls_back_too():
+    """codesum and tracksum summarize through complete_sync."""
+    local, remote = _Relay("local"), _Relay("remote", fail=True)
+    relay, model = _resolve(CLOVER, remote, local)
+    assert relay.complete_sync(model=model, messages=[]).text == "local:gemma4:26b"
+    assert relay.complete_sync(model=model, messages=[]).text == "local:gemma4:26b"
+    assert len(remote.calls) == 1
+
+
+def test_an_empty_structured_answer_falls_back():
+    local, remote = _Relay("local"), _Relay("remote", empty=True)
+    relay, model = _resolve(CLOVER, remote, local)
+    assert asyncio.run(relay.complete_structured(model=model, messages=[])) == {"by": "local"}
+
+
+def test_concurrency_drops_to_the_fallbacks_during_cooldown(monkeypatch):
+    """16 at once is for aibox2, not for the Spark's Ollama while aibox2 is down."""
+    monkeypatch.delenv("LLM_CONCURRENCY", raising=False)
+    env = {"MODEL_TARGETS": "aibox2", "MODEL_TARGET_AIBOX2_BACKEND": "openai",
+           "MODEL_TARGET_AIBOX2_GATEWAY_URL": "http://aibox02:8000/v1", "MODEL_TARGET_AIBOX2_API_KEY": "k",
+           "MODEL_TARGET_AIBOX2_MODEL": "gemma4:26b", "MODEL_TARGET_AIBOX2_CONCURRENCY": "16"}
+    relay, model = _resolve({"model_target": "aibox2", "fallback_target": "local"}, None, _Relay("local"),
+                            role="extraction", targets=load_targets(env))
+    assert llm_concurrency(relay) == 16
+    mt._DOWN_UNTIL[("aibox2", model)] = mt._now() + 100
+    assert llm_concurrency(relay) == 1
