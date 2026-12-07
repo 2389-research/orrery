@@ -13,7 +13,18 @@ this adapter adds what the pass needs and the noosphere may not have yet:
 
 - the noosphere's one `tubes` collection (an existing one is adopted, because sync_tubes allows
   a single lake collection per workspace), remembered in the source config as collection_id;
-- a general extraction spec, so each pass queues extraction for the sessions it wrote.
+- a general extraction spec, so each pass queues extraction for the sessions it wrote. It is
+  seeded at version 0, so any real general spec (a simmered one is version >= 1) outranks it,
+  here and on every other ingest path in the workspace.
+
+The collection's provenance is the source's provenance_kind (default agent_report) at the
+time the collection is created; tubes documents are siloed by their collection, so changing
+the source's provenance_kind later doesn't re-label them.
+
+A scheduled pass summarizes at most `session_limit` sessions (default DEFAULT_SESSION_LIMIT;
+0 = no cap). The worker runs one job at a time, so an unbounded first pass over 48 hours of the
+lake would hold every other workspace's jobs for an hour; leftover sessions stay dirty and roll
+into the next pass instead.
 
 Each pass runs as its own `sync_tubes` job row, so GET /jobs shows its counts.
 """
@@ -26,6 +37,7 @@ import uuid
 from .runner import mark_job_completed, mark_job_failed
 from .sync_tubes import run_sync_tubes
 
+DEFAULT_SESSION_LIMIT = 40
 PASS_OPTIONS = ("token_file", "aliases", "floor_hours", "lateness_hours", "segmentation", "session_limit")
 
 GENERAL_SPEC = ("Extract the named entities in the text: software projects, repositories, tools, services, "
@@ -34,10 +46,14 @@ GENERAL_SPEC = ("Extract the named entities in the text: software projects, repo
 
 def _collection(conn, ws, source_config: dict, source_id: str) -> str:
     cid = source_config.get("collection_id")
-    if cid and conn.execute("SELECT 1 FROM collections WHERE id=?", (cid,)).fetchone():
+    if cid and conn.execute("SELECT 1 FROM collections WHERE id=? AND kind='tubes'", (cid,)).fetchone():
         return cid
-    row = conn.execute("SELECT id FROM collections WHERE kind='tubes' LIMIT 1").fetchone()
+    row = conn.execute("SELECT id, root_path FROM collections WHERE kind='tubes' LIMIT 1").fetchone()
     if row:
+        # sync_tubes allows one lake collection per workspace; adopt it only if it's this lake.
+        if row[1] and row[1].rstrip("/") != ws["uri"].rstrip("/"):
+            raise ValueError(f"this noosphere's tubes collection reads {row[1]}, not {ws['uri']}; "
+                             "one agent-tubes lake per noosphere")
         cid = row[0]
     else:
         cid = str(uuid.uuid4())
@@ -55,7 +71,7 @@ def _general_spec(conn) -> str:
     if row:
         return row[0]
     spec_id = str(uuid.uuid4())
-    conn.execute("INSERT INTO specs (id, domain_path, version, spec_content) VALUES (?, NULL, 1, ?)",
+    conn.execute("INSERT INTO specs (id, domain_path, version, spec_content) VALUES (?, NULL, 0, ?)",
                  (spec_id, GENERAL_SPEC))
     return spec_id
 
@@ -65,9 +81,13 @@ def _db_path(conn) -> str:
 
 
 async def sync_tubes_source(conn, relay, settings, ws, source_config, source_id) -> dict:
+    if not source_config.get("token_file"):
+        raise ValueError("tubes source needs config_json.token_file (the agent-tubes token's path "
+                         "inside the worker, e.g. /data/secrets/tubes-token)")
     collection_id = _collection(conn, ws, source_config, source_id)
     spec_id = _general_spec(conn)
-    config = {k: source_config[k] for k in PASS_OPTIONS if k in source_config}
+    config = {"session_limit": DEFAULT_SESSION_LIMIT}
+    config.update({k: source_config[k] for k in PASS_OPTIONS if k in source_config})
     config.update(collection_id=collection_id, spec_id=spec_id, server=ws["uri"])
     job_id = str(uuid.uuid4())
     conn.execute("INSERT INTO jobs (id, type, target, status, config, started_at) "

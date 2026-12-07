@@ -134,3 +134,83 @@ async def test_worker_dispatches_sync_tubes_jobs(tmp_path, monkeypatch):
     monkeypatch.setattr(sync_mod, "run_sync_tubes", fake)
     await main_mod.handle_job({"id": "j1", "type": "sync_tubes", "config": "{}"}, str(tmp_path / "t.db"))
     assert ran == ["j1"]
+
+
+# ── review of #146 ───────────────────────────────────────────────────────────────────────
+
+async def test_seeded_spec_never_outranks_a_real_general_spec(tmp_path, passes):
+    """The seed is version 0, so a simmered general spec (version >= 1) always wins, for this
+    source and for every other ingest path in the workspace."""
+    db = str(tmp_path / "t.db")
+    _source(db)
+    await _scan(db)
+    conn = get_connection(db)
+    assert conn.execute("SELECT version FROM specs WHERE id=?", (passes[0]["spec_id"],)).fetchone()[0] == 0
+    conn.execute("INSERT INTO specs (id, domain_path, version, spec_content) VALUES ('simmered', NULL, 1, 'x')")
+    conn.commit()
+    conn.close()
+    await _scan(db)
+    assert passes[1]["spec_id"] == "simmered"
+
+
+async def test_scheduled_passes_are_bounded_by_default(tmp_path, passes):
+    """One scan must not hold the single worker loop for an hour: leftover sessions roll into
+    the next pass."""
+    db = str(tmp_path / "t.db")
+    _source(db)
+    await _scan(db)
+    assert passes[0]["session_limit"] == tubes_source_mod.DEFAULT_SESSION_LIMIT
+
+
+async def test_an_existing_tubes_collection_is_adopted(tmp_path, passes):
+    db = str(tmp_path / "t.db")
+    _source(db)
+    conn = get_connection(db)
+    conn.execute("INSERT INTO collections (id, name, path, root_path, kind, provenance_kind) "
+                 "VALUES ('hand', 'Agent sessions', 'agent-sessions', 'https://tubes.example', 'tubes', 'agent_report')")
+    conn.commit()
+    conn.close()
+    await _scan(db)
+    assert passes[0]["collection_id"] == "hand"
+
+
+async def test_a_collection_from_another_lake_is_refused(tmp_path, passes):
+    db = str(tmp_path / "t.db")
+    _source(db)
+    conn = get_connection(db)
+    conn.execute("INSERT INTO collections (id, name, path, root_path, kind) "
+                 "VALUES ('other', 'x', 'x', 'https://other-lake.example', 'tubes')")
+    conn.commit()
+    conn.close()
+    with pytest.raises(ValueError, match="other-lake"):
+        await _scan(db)
+    assert passes == []
+
+
+async def test_a_collection_id_that_is_not_a_tubes_collection_is_ignored(tmp_path, passes):
+    db = str(tmp_path / "t.db")
+    _source(db, {"token_file": "/t", "collection_id": "repo1"})
+    conn = get_connection(db)
+    conn.execute("INSERT INTO collections (id, name, path, root_path, kind) VALUES ('repo1', 'r', 'r', '/r', 'git_repo')")
+    conn.commit()
+    conn.close()
+    await _scan(db)
+    assert passes[0]["collection_id"] != "repo1"
+
+
+async def test_missing_provenance_defaults_to_agent_report(tmp_path, passes):
+    db = str(tmp_path / "t.db")
+    _source(db, kind=None)
+    await _scan(db)
+    conn = get_connection(db)
+    assert conn.execute("SELECT provenance_kind FROM collections WHERE id=?",
+                        (passes[0]["collection_id"],)).fetchone()[0] == "agent_report"
+    conn.close()
+
+
+async def test_missing_token_file_is_a_clear_error(tmp_path, passes):
+    db = str(tmp_path / "t.db")
+    _source(db, {"aliases": {}})
+    with pytest.raises(ValueError, match="token_file"):
+        await _scan(db)
+    assert passes == []
