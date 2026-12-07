@@ -270,6 +270,18 @@ The worker does **not** call `refine()` (the agentic loop). It runs the decompos
 - **Docker**: clone alongside, then `cp -r simmer-sdk/ worker/simmer-sdk/` before `docker compose build`
 - **Local dev**: `git clone https://github.com/2389-research/simmer-sdk.git && pip install -e simmer-sdk/`
 
+### Worker lanes (more than one worker)
+
+One worker runs one job at a time, round-robin across noospheres. A second worker can take some
+noospheres off it: `WORKER_WORKSPACES=<id>[,<id>]` on the extra worker, and
+`WORKER_EXCLUDE_WORKSPACES=<same ids>` on the main one (`worker/src/main.py:worker_dbs`). Every
+per-workspace part of the loop (job pick-up, the startup orphan reconcile, the source and judge
+sweeps, commentary) reads that one list, so the lanes must not overlap: the startup reconcile
+fails every 'running' job it can see, and scoped to the lane a restart can't fail the other
+worker's jobs. The claim (`mark_job_running`) only succeeds on a still-queued row, so a job is
+never run twice even if lanes are misconfigured. Lanes pay off when the work waits on other
+machines (aibox2, LunaRoute); two lanes both on the local Ollama just share one GPU.
+
 ### SQLite WAL Mode
 
 Both orchestrator and worker write concurrently. Every connection opens with WAL plus

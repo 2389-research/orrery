@@ -34,6 +34,11 @@ class Settings:
     reasoning_effort: str = ""  # openai backend only; empty -> unset
     relay_timeout_seconds: float = 0.0  # openai backend only; 0 -> relay default
     worker_poll_interval: int = 5
+    # Worker lanes: which noospheres (workspace ids) this worker serves. Empty = all. A second
+    # worker can take one noosphere (WORKER_WORKSPACES=6c6c2fae) while the main one leaves it
+    # alone (WORKER_EXCLUDE_WORKSPACES=6c6c2fae), so neither waits on the other's jobs.
+    worker_workspaces: str = ""
+    worker_exclude_workspaces: str = ""
     judge_sweep_interval_seconds: int = 900  # periodic advisory-judge sweep cadence (~15 min)
     source_scan_interval_seconds: int = 900  # how often the sweep checks watched_sources for due scans
     db_path: str = "/data/orrery.db"
@@ -107,6 +112,8 @@ _ENV_MAP = {
     "ollama_num_ctx": "OLLAMA_NUM_CTX",
     "ollama_keep_alive": "OLLAMA_KEEP_ALIVE",
     "worker_poll_interval": "WORKER_POLL_INTERVAL",
+    "worker_workspaces": "WORKER_WORKSPACES",
+    "worker_exclude_workspaces": "WORKER_EXCLUDE_WORKSPACES",
     "judge_sweep_interval_seconds": "JUDGE_SWEEP_INTERVAL_SECONDS",
     "source_scan_interval_seconds": "SOURCE_SCAN_INTERVAL_SECONDS",
     "db_path": "DB_PATH",

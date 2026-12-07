@@ -35,10 +35,13 @@ def pick_next_job(conn: sqlite3.Connection) -> dict | None:
         return None
     return {"id": row[0], "type": row[1], "target": row[2], "config": row[3]}
 
-def mark_job_running(conn: sqlite3.Connection, job_id: str) -> None:
-    conn.execute("UPDATE jobs SET status = 'running', started_at = ? WHERE id = ?",
+def mark_job_running(conn: sqlite3.Connection, job_id: str) -> bool:
+    """Claim a queued job. True if this call claimed it; False if it was no longer queued
+    (another worker got there first, or it already finished), so it is never run twice."""
+    cur = conn.execute("UPDATE jobs SET status = 'running', started_at = ? WHERE id = ? AND status = 'queued'",
         (datetime.now(timezone.utc).isoformat(), job_id))
     conn.commit()
+    return cur.rowcount == 1
 
 def mark_job_completed(conn: sqlite3.Connection, job_id: str, result: str | None = None) -> None:
     """Mark a job completed, preserving a result the job wrote itself.

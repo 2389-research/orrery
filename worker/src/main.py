@@ -198,9 +198,38 @@ def _find_workspace_dbs(base_db_path: str) -> list[str]:
     return db_paths
 
 
+def _ids(raw: str) -> set[str]:
+    return {x.strip() for x in (raw or "").split(",") if x.strip()}
+
+
+def worker_dbs(base_db_path: str, include: str, exclude: str) -> list[str]:
+    """The workspace databases this worker serves: all of them, or only `include` (comma-
+    separated workspace ids), minus `exclude`. The legacy flat database has no id, so a
+    worker limited by `include` never serves it.
+
+    Everything per-workspace in the loop reads this one list (job pick-up, the startup
+    orphan reconcile, the source and judge sweeps, commentary), so two workers with
+    disjoint lanes never run, schedule, judge or reconcile each other's work. In particular
+    the startup reconcile fails every 'running' job it can see: scoped to the lane, a
+    restart of one worker can't fail the other's running jobs."""
+    paths = _find_workspace_dbs(base_db_path)
+    inc, exc = _ids(include), _ids(exclude)
+
+    def ws_id(p):
+        return None if os.path.abspath(p) == os.path.abspath(base_db_path) else Path(p).parent.name
+    return [p for p in paths
+            if (not inc or ws_id(p) in inc) and ws_id(p) not in exc]
+
+
 async def poll_loop():
     settings = get_settings()
     print(f"Worker started, polling every {settings.worker_poll_interval}s", flush=True)
+    if settings.worker_workspaces or settings.worker_exclude_workspaces:
+        print(f"Worker lane: workspaces={settings.worker_workspaces or 'all'} "
+              f"excluding={settings.worker_exclude_workspaces or 'none'}", flush=True)
+
+    def my_dbs():
+        return worker_dbs(settings.db_path, settings.worker_workspaces, settings.worker_exclude_workspaces)
 
     from orrery_relay import Relay
     from .jobs.graph_repair import run_judge_sweep
@@ -223,7 +252,7 @@ async def poll_loop():
     # pass a single chance per workspace, so a transient lock must not cause a permanent
     # skip: retry on a locked/busy database rather than strand the orphan until the next
     # restart. (Rare now that the migration no longer holds a startup-length lock, #67.)
-    for db_path in _find_workspace_dbs(settings.db_path):
+    for db_path in my_dbs():
         for attempt in range(6):
             conn = None
             try:
@@ -256,7 +285,7 @@ async def poll_loop():
 
     while True:
         # Scan all workspace DBs for queued jobs
-        db_paths = _find_workspace_dbs(settings.db_path)
+        db_paths = my_dbs()
         did_work = False   # did a REAL job run this pass? (this gates the idle judge)
 
         for db_path in db_paths:
@@ -271,10 +300,11 @@ async def poll_loop():
                 conn = get_connection(db_path)
                 try:
                     job = pick_next_job(conn)
+                    if job and not mark_job_running(conn, job["id"]):
+                        job = None       # another worker claimed it first
                     if job:
                         ws_name = Path(db_path).parent.name
                         print(f"Picked up job {job['id']} ({job['type']}) in workspace {ws_name}", flush=True)
-                        mark_job_running(conn, job["id"])
                 finally:
                     conn.close()
             except Exception as e:
