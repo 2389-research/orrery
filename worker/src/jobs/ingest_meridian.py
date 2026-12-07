@@ -3,6 +3,7 @@
 # ABOUTME: Backfill on first sight; memoized incremental re-derive on a revision bump (only new/changed
 # ABOUTME: segments re-summarize). Per-session atomic with its meridian_sessions/segments rows.
 
+import asyncio
 import hashlib
 import json
 import os
@@ -134,11 +135,12 @@ def _children_hash(summaries: list[str]) -> str:
 
 
 async def _rollup(relay, model, ctx, summaries, cache: dict) -> str:
-    """Rollup memoized (within a pass) by the hash of its ordered child summaries."""
+    """Rollup memoized (within a pass) by the hash of its ordered child summaries. The memo holds
+    the in-flight call, so identical rollups running concurrently still cost one call."""
     h = _children_hash(summaries)
     if h not in cache:
-        cache[h] = await summarize_rollup(relay, model, ctx, summaries)
-    return cache[h]
+        cache[h] = asyncio.ensure_future(summarize_rollup(relay, model, ctx, summaries))
+    return await cache[h]
 
 
 def _layout(agents, records, segments, title):
@@ -211,7 +213,7 @@ async def _rederive_session(conn, relay, sum_model, fetch, collection_id, sessio
     stored = {(r[0], r[1]): {"hash": r[2], "summary": r[3], "leaf": r[4]} for r in conn.execute(
         "SELECT agent_id, seq, segment_hash, summary, leaf_doc_id FROM meridian_segments "
         "WHERE session_key=?", (session_key,))}
-    by_hash = {v["hash"]: v["summary"] for v in stored.values()}
+    by_hash = {v["hash"]: v["summary"] for v in stored.values() if v["summary"]}
 
     # New or changed sections (one per distinct text; same text elsewhere in this session is
     # reused) are independent, so they are summarized up to the target's concurrency at once.

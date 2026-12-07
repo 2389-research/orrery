@@ -42,7 +42,8 @@ async def bounded_gather(factories, limit: int | None = None) -> list:
     """Run zero-arg coroutine factories with at most `limit` in flight; results in input order.
 
     limit=1 awaits them strictly one after another (no overlap), like a plain for loop.
-    Exceptions propagate like asyncio.gather (the first one raises).
+    The first exception propagates, and the calls still in flight are cancelled: serially a
+    failure stopped the loop, so a failed job mustn't leave calls running on the GPU.
     """
     limit = limit or llm_concurrency()
     if limit <= 1:
@@ -53,7 +54,14 @@ async def bounded_gather(factories, limit: int | None = None) -> list:
         async with sem:
             return await f()
 
-    return await asyncio.gather(*(run(f) for f in factories))
+    tasks = [asyncio.ensure_future(run(f)) for f in factories]
+    try:
+        return await asyncio.gather(*tasks)
+    except BaseException:
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
 
 
 def _key(kwargs: dict) -> str:

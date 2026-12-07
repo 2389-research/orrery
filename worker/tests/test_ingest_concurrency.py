@@ -112,3 +112,17 @@ def test_batch_extraction_overlaps_calls_and_writes_the_same_entities(tmp_path, 
     assert peak1 == 1 and peak4 > 1
     assert calls1 == calls4 == 10            # prefetched responses are used, not re-requested
     assert parallel == serial and serial        # identical writes (the noise filter drops some names in both)
+
+
+def test_identical_rollups_in_flight_share_one_call():
+    """Review of e6bf52f: the per-pass rollup memo must hold under concurrency; two agents
+    with the same child summaries cost one model call, as they did serially."""
+    from src.llm_concurrency import bounded_gather
+    _PeakRelay.reset()
+    cache: dict = {}
+
+    async def go():
+        return await bounded_gather([lambda: mod._rollup(_PeakRelay(), "m", "ctx", ["a", "b"], cache)
+                                     for _ in range(3)], 3)
+    out = asyncio.run(go())
+    assert _PeakRelay.calls == 1 and len(set(out)) == 1

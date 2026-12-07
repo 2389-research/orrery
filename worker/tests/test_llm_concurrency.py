@@ -132,3 +132,34 @@ def test_target_without_concurrency_uses_global_setting(monkeypatch):
     aibox, _ = ModelRouter(_settings(), local_relay=object(), targets=load_targets(env)).resolve(
         "extraction", {"model_target": "aibox2"})
     assert llm_concurrency(aibox) == 3
+
+
+# ── review of e6bf52f ────────────────────────────────────────────────────────────────────
+
+@pytest.fixture(autouse=True)
+def _fresh_target_caches():
+    from src import model_targets
+    model_targets.reset_caches()
+    yield
+    model_targets.reset_caches()
+
+
+def test_a_failure_cancels_the_calls_still_in_flight():
+    """Serially a job stopped at the first failed call; concurrently the remaining calls must
+    not keep hammering the GPU after the job has already failed."""
+    finished = []
+
+    async def slow(i):
+        await asyncio.sleep(0.2)
+        finished.append(i)
+
+    async def boom():
+        await asyncio.sleep(0.01)
+        raise RuntimeError("timeout")
+
+    async def go():
+        with pytest.raises(RuntimeError):
+            await bounded_gather([boom] + [lambda i=i: slow(i) for i in range(8)], 4)
+        await asyncio.sleep(0.3)
+    asyncio.run(go())
+    assert finished == []
