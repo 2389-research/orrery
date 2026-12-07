@@ -17,13 +17,25 @@ A noosphere's registry entry picks one per role: the role's own field
 target's ``_MODEL``, else the global one. An unknown or unbuildable target runs locally with a
 warning: model work is never dropped because of a config mistake.
 
+A noosphere can also name a ``fallback_target`` (optional ``fallback_model``, for every role):
+when a call to its chosen target fails or returns nothing, that call runs on the fallback. If the
+failure looks like an outage (timeout, connection error, 429, 5xx), the target + model is skipped
+for FALLBACK_COOLDOWN_SECONDS before it is tried again, so an outage costs one slow call, not one
+per call; a request error (400/404, an empty answer) falls back for that call only. There is no
+wall-clock cutoff unless MODEL_FALLBACK_AFTER_SECONDS is set: the target's own relay timeout
+decides. Clover, for instance, runs summaries on ``remote`` (LunaRoute) with
+``fallback_target: local``.
+
 Stdlib + orrery_relay only, so the orchestrator can carry a byte-identical copy.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import os
+import time
 from dataclasses import dataclass, field
 from typing import Mapping
 
@@ -102,6 +114,51 @@ _RELAYS: dict[tuple[str, TargetConfig], "Relay | None"] = {}
 _REMOTE: dict[frozenset, "Relay | None"] = {}
 _WARNED: set[tuple] = set()
 _CONCURRENCY: dict[int, int] = {}   # id(relay) -> its target's CONCURRENCY (relays live in _RELAYS)
+_DOWN_UNTIL: dict[tuple, float] = {}  # (target, model) -> skip it until this time (fallback cooldown)
+
+
+def _env_seconds(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name) or default)
+    except ValueError:
+        return default
+
+
+def _cutoff_from_env() -> float | None:
+    """MODEL_FALLBACK_AFTER_SECONDS: give up on the primary after this long. Empty/0/negative =
+    no cutoff (the convention for timeouts here), leaving it to the relay's own timeout."""
+    v = _env_seconds("MODEL_FALLBACK_AFTER_SECONDS", 0.0)
+    return v if v > 0 else None
+
+
+FALLBACK_AFTER_SECONDS = _cutoff_from_env()
+FALLBACK_COOLDOWN_SECONDS = _env_seconds("MODEL_FALLBACK_COOLDOWN_SECONDS", 300.0)
+
+
+def _now() -> float:
+    return time.monotonic()
+
+
+def _is_outage(e: BaseException) -> bool:
+    """A failure that says the target is down (worth skipping it for a while), as opposed to a
+    problem with this request. Duck-typed so this module needs no HTTP library: httpx and the
+    Anthropic SDK both expose `.response.status_code` or `.status_code`."""
+    if isinstance(e, (asyncio.TimeoutError, TimeoutError, ConnectionError)):
+        return True
+    name = type(e).__name__
+    if any(k in name for k in ("Timeout", "Connect", "Network", "RemoteProtocol", "ReadError", "Transport")):
+        return True
+    status = getattr(getattr(e, "response", None), "status_code", None) or getattr(e, "status_code", None)
+    return isinstance(status, int) and (status == 429 or status >= 500)
+
+
+def _empty(resp) -> bool:
+    if resp is None:
+        return True
+    if isinstance(resp, (dict, list, str)):
+        return not resp
+    text = getattr(resp, "text", None)
+    return isinstance(text, str) and not text.strip()
 
 
 def cached_targets(env: Mapping[str, str]) -> dict[str, TargetConfig]:
@@ -149,12 +206,94 @@ def reset_caches() -> None:
     _REMOTE.clear()
     _WARNED.clear()
     _CONCURRENCY.clear()
+    _DOWN_UNTIL.clear()
 
 
 def relay_concurrency(relay) -> int:
     """The CONCURRENCY of the named target this relay was built for, or 0 if it has none
-    (the local and remote relays, or a target that doesn't set it)."""
+    (the local and remote relays, or a target that doesn't set it). Behind a fallback it is the
+    primary's, except while the primary is in cooldown: then the fallback's (16 at once is for
+    aibox2, not for the local Ollama standing in for it)."""
+    if isinstance(relay, FallbackRelay):
+        relay = relay.fallback if relay.down() else relay.primary
     return _CONCURRENCY.get(id(relay), 0)
+
+
+class FallbackRelay:
+    """A target's relay with a fallback. A call goes to the primary unless that target + model
+    is in cooldown. If the primary fails or answers with nothing, the same call runs on the
+    fallback relay with the fallback model; an outage-type failure (see _is_outage) also puts
+    the target + model in cooldown for FALLBACK_COOLDOWN_SECONDS, process-wide."""
+
+    def __init__(self, primary, fallback, fallback_model: str, *, name: str, fallback_name: str,
+                 model: str = ""):
+        self.primary, self.fallback, self.fallback_model = primary, fallback, fallback_model
+        self.name, self.fallback_name, self.model = name, fallback_name, model
+
+    def _key(self, kw: dict) -> tuple:
+        return (self.name, kw.get("model") or self.model)
+
+    def down(self, kw: dict | None = None) -> bool:
+        return _DOWN_UNTIL.get(self._key(kw or {}), 0) > _now()
+
+    def _failed(self, kw: dict, reason: str, outage: bool) -> None:
+        key = self._key(kw)
+        if outage:
+            if key not in _DOWN_UNTIL or _DOWN_UNTIL[key] <= _now():
+                logger.warning("model target %r (%s) failed (%s); using fallback %r (%s) for %.0fs",
+                               self.name, key[1], reason, self.fallback_name, self.fallback_model,
+                               FALLBACK_COOLDOWN_SECONDS)
+            _DOWN_UNTIL[key] = _now() + FALLBACK_COOLDOWN_SECONDS
+        else:
+            logger.warning("model target %r (%s): %s; this call uses fallback %r", self.name, key[1],
+                           reason, self.fallback_name)
+
+    def _ok(self, kw: dict) -> None:
+        if _DOWN_UNTIL.pop(self._key(kw), None) is not None:
+            logger.warning("model target %r (%s) answers again; leaving fallback %r",
+                           self.name, self._key(kw)[1], self.fallback_name)
+
+    @staticmethod
+    def _reason(e: BaseException) -> str:
+        if isinstance(e, asyncio.TimeoutError) and FALLBACK_AFTER_SECONDS and not str(e):
+            return f"no answer in {FALLBACK_AFTER_SECONDS:.0f}s"
+        return f"{type(e).__name__}: {str(e)[:200]}"
+
+    async def _call(self, method: str, kw: dict):
+        if not self.down(kw):
+            try:
+                coro = getattr(self.primary, method)(**kw)
+                resp = await (asyncio.wait_for(coro, FALLBACK_AFTER_SECONDS) if FALLBACK_AFTER_SECONDS
+                              else coro)
+                if not _empty(resp):
+                    self._ok(kw)
+                    return resp
+                self._failed(kw, "an empty answer", outage=False)
+            except Exception as e:  # noqa: BLE001 - any primary failure is what the fallback is for
+                self._failed(kw, self._reason(e), outage=_is_outage(e))
+        return await getattr(self.fallback, method)(**{**kw, "model": self.fallback_model})
+
+    async def complete(self, **kw):
+        return await self._call("complete", kw)
+
+    async def complete_structured(self, **kw):
+        return await self._call("complete_structured", kw)
+
+    def complete_sync(self, **kw):
+        """codesum / tracksum summarize synchronously; same rules, the relay's own timeout."""
+        if not self.down(kw):
+            try:
+                resp = self.primary.complete_sync(**kw)
+                if not _empty(resp):
+                    self._ok(kw)
+                    return resp
+                self._failed(kw, "an empty answer", outage=False)
+            except Exception as e:  # noqa: BLE001
+                self._failed(kw, self._reason(e), outage=_is_outage(e))
+        return self.fallback.complete_sync(**{**kw, "model": self.fallback_model})
+
+    def __getattr__(self, name):
+        return getattr(self.primary, name)
 
 
 def registry_entry(registry_path: str, workspace_id: str) -> dict | None:
@@ -215,6 +354,22 @@ class ModelRouter:
         return _RELAYS[key]
 
     def resolve(self, role: str, entry: dict | None, workspace: str = "") -> tuple:
+        relay, model, target = self._resolve(role, entry, workspace)
+        fb = str((entry or {}).get("fallback_target") or "").strip().lower()
+        if not fb or fb == target or relay is self.local_relay and fb == "local":
+            return relay, model
+        fb_model = (entry or {}).get("fallback_model")
+        fb_relay, fb_default, _ = self._resolve(role, {"model_target": fb}, workspace)
+        if fb_relay is relay or fb_relay is None or (fb != "local" and fb_relay is self.local_relay):
+            return relay, model             # the fallback isn't available: just the primary
+        fb_model = fb_model.strip() if isinstance(fb_model, str) and fb_model.strip() else fb_default
+        return FallbackRelay(relay, fb_relay, fb_model, name=target, fallback_name=fb, model=model), model
+
+    def _resolve(self, role: str, entry: dict | None, workspace: str = "") -> tuple:
+        relay, model = self._resolve_one(role, entry, workspace)
+        return relay, model, choose(entry, role)[0]
+
+    def _resolve_one(self, role: str, entry: dict | None, workspace: str = "") -> tuple:
         target, model = choose(entry, role)
         default = self._default_model(role)
         if target == "local":

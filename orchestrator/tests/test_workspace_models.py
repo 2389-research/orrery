@@ -176,3 +176,23 @@ def test_directory_ingest_keeps_its_workspace_mid_run(test_client, monkeypatch, 
     assert r.status_code in (200, 201), r.text
     # every file routed by the workspace the run started in, never the other request's
     assert seen and len(set(seen)) == 1 and "someone-else" not in seen
+
+
+def test_fallback_target_set_read_back_and_cleared(test_client):
+    """A noosphere on `remote` (LunaRoute) can fall back to the Spark when it fails."""
+    r = test_client.put("/workspaces/default/models", json={
+        "summarization": {"target": "local", "model": "gemma4:26b"}, "fallback_target": "local"})
+    assert r.status_code == 200 and r.json()["fallback_target"] == "local"
+    assert _entry()["fallback_target"] == "local"
+    r = test_client.put("/workspaces/default/models", json={"fallback_target": "nope"})
+    assert r.status_code == 400
+    r = test_client.put("/workspaces/default/models", json={"fallback_target": "local", "fallback_model": " gemma4:e4b "})
+    assert _entry()["fallback_model"] == "gemma4:e4b"
+    test_client.put("/workspaces/default/models", json={"fallback_target": ""})
+    assert "fallback_target" not in _entry() and "fallback_model" not in _entry()
+
+
+def test_fallback_model_needs_a_fallback_target(test_client):
+    r = test_client.put("/workspaces/default/models", json={"fallback_model": "gemma4:e4b"})
+    assert r.status_code == 400 and "fallback_target" in r.text
+    assert "fallback_model" not in _entry()
