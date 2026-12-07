@@ -36,6 +36,7 @@ FLOW_DEFAULT_KIND = {
     "pdf": "neutral_summary",
     "ccvault": "agent_report",
     "meridian": "agent_report",
+    "tubes": "agent_report",
     "horton": "horton_transcript",
 }
 
