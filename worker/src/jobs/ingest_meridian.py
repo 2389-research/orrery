@@ -5,6 +5,7 @@
 
 import asyncio
 import hashlib
+from datetime import datetime, timezone
 import json
 import os
 import uuid
@@ -126,6 +127,18 @@ def _leaf_meta(seg: dict, spawned: dict | None = None) -> dict | None:
 MAX_LISTED_SUBAGENTS = 200
 
 
+def _ts_key(ts):
+    """Order timestamps at full precision whatever their format (ISO with Z and fractions,
+    or the stored "YYYY-MM-DD HH:MM:SS"); None sorts first."""
+    if not ts:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    try:
+        d = datetime.fromisoformat(str(ts).replace("Z", "+00:00").replace(" ", "T"))
+    except ValueError:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
 def _subagents(agents: list[dict], records: list[dict], segments: list[dict]) -> tuple[list[dict], dict]:
     """Every sub-agent in the session: what spawned it and when, from what the ingest already
     has (no model calls). Returns (list for the session metadata, {(agent_id, task): [ids]}
@@ -133,7 +146,9 @@ def _subagents(agents: list[dict], records: list[dict], segments: list[dict]) ->
 
     The spawning task is the task of the agent that issued the spawn call (a Claude Task
     tool_use, via parent_tool_use_id) at that call's time; for sub-agents reported without a
-    spawn call (pi, Codex), the parent agent's task running when the sub-agent started."""
+    spawn call (pi, Codex), the parent agent's task running when the sub-agent started.
+    A sub-agent of a sub-agent gets no task (linked sub-agents have no task units of their
+    own); in segment mode nothing has a task. `task` is 0-based (leaf titles say task N+1)."""
     parents = _resolve_parents(agents, records)
     spans: dict[str, list] = {}
     spawn_at: dict[str, tuple] = {}
@@ -141,7 +156,10 @@ def _subagents(agents: list[dict], records: list[dict], segments: list[dict]) ->
         aid, ts = r.get("agent_id") or "main", r.get("sort_ts") or r.get("timestamp")
         if ts:
             sp = spans.setdefault(aid, [ts, ts])
-            sp[0], sp[1] = min(sp[0], ts), max(sp[1], ts)
+            if _ts_key(ts) < _ts_key(sp[0]):
+                sp[0] = ts
+            if _ts_key(ts) > _ts_key(sp[1]):
+                sp[1] = ts
         raw = r.get("raw")
         msg = raw.get("message") if isinstance(raw, dict) else None
         for b in msg.get("content") if isinstance(msg, dict) and isinstance(msg.get("content"), list) else []:
@@ -149,14 +167,16 @@ def _subagents(agents: list[dict], records: list[dict], segments: list[dict]) ->
                 spawn_at.setdefault(b["id"], (aid, ts))
     tasks: dict[str, list] = {}
     for seg in segments:
-        if "task" in seg and seg.get("occurred_at"):
-            tasks.setdefault(seg["agent_id"], []).append((seg["occurred_at"], seg["task"]))
+        start = seg.get("occurred_ts") or seg.get("occurred_at")
+        if "task" in seg and start:
+            tasks.setdefault(seg["agent_id"], []).append((_ts_key(start), seg["task"]))
 
     def task_at(agent, ts):
         best = None
-        for start, task in sorted(tasks.get(agent) or []):
-            if ts and start <= ts:
-                best = task
+        if ts:
+            for start, task in sorted(tasks.get(agent) or []):
+                if start <= _ts_key(ts):
+                    best = task
         return best
 
     def depth(aid):
@@ -167,24 +187,34 @@ def _subagents(agents: list[dict], records: list[dict], segments: list[dict]) ->
             cur = parents.get(cur)
         return d
 
-    out, spawned = [], {}
+    by_id: dict[str, dict] = {}
     for a in agents:
-        aid = a.get("agent_id")
-        if not aid or aid == "main":
-            continue
+        if a.get("agent_id") and a["agent_id"] != "main":
+            by_id.setdefault(a["agent_id"], a)
+    for aid in spans:                         # agents seen only in records
+        if aid != "main":
+            by_id.setdefault(aid, {"agent_id": aid})
+    out, spawned = [], {}
+    for aid, a in by_id.items():
         span = spans.get(aid)
         by, at = spawn_at.get(a.get("parent_tool_use_id") or "", (None, None))
         by = by or parents.get(aid)
-        at = _created_at_fmt(at or (span[0] if span else None))
+        at = at or (span[0] if span else None)
         task = task_at(by, at) if by else None
-        out.append({"agent_id": aid, "agent_type": a.get("agent_type"), "description": a.get("description"),
+        desc = a.get("description")
+        out.append({"agent_id": aid, "agent_type": a.get("agent_type"),
+                    "description": _clip(desc, 200) if isinstance(desc, str) else desc,
                     "parent_agent_id": parents.get(aid), "spawn_depth": depth(aid), "task": task,
                     "started_at": _created_at_fmt(span[0]) if span else None,
-                    "ended_at": _created_at_fmt(span[1]) if span else None})
+                    "ended_at": _created_at_fmt(span[1]) if span else None,
+                    "_start": span[0] if span else None})
         if by and task is not None:
             spawned.setdefault((by, task), []).append(aid)
-    out.sort(key=lambda x: (x["started_at"] or "", x["agent_id"]))
-    return out, spawned
+    # earliest first; never-started agents last (the metadata keeps the earliest 200)
+    out.sort(key=lambda x: (x["_start"] is None, _ts_key(x["_start"]), x["agent_id"]))
+    for x in out:
+        del x["_start"]
+    return out, {k: sorted(v) for k, v in spawned.items()}
 
 
 def _phases_per_task(segments) -> dict:

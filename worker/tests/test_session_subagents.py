@@ -146,3 +146,60 @@ def test_a_reused_leaf_gets_a_subagent_it_learned_about_later(monkeypatch, test_
     s.agents, s.records, s.revision = [MAIN, EXPLORE], _task0(), 3
     _run(monkeypatch, test_db, s, job)
     assert _leaf_subagents(test_db)[("main", 0, 0)] == ["a1"]
+
+
+# ── review of #149 ───────────────────────────────────────────────────────────────────────
+
+from src.jobs.ingest_meridian import MAX_LISTED_SUBAGENTS, _subagents, _units  # noqa: E402
+
+
+def test_a_spawn_just_before_the_next_prompt_stays_on_its_task():
+    """Times are compared at full precision: a spawn at :05.2 belongs to the task running
+    then, not to a task whose prompt came at :05.9 of the same second."""
+    recs = [_rec("p1", "main", "user", "build it", "2026-12-01T10:00:00Z"),
+            _rec("m1", "main", "assistant", [{"type": "text", "text": BIG},
+                                             {"type": "tool_use", "id": "tu1", "name": "Task", "input": {}}],
+                 "2026-12-01T10:00:05.200Z"),
+            _rec("p2", "main", "user", "and then this", "2026-12-01T10:00:05.900Z"),
+            _rec("m2", "main", "assistant", [{"type": "text", "text": BIG}], "2026-12-01T10:00:06Z"),
+            _rec("s1", "a1", "assistant", [{"type": "text", "text": "sub " + BIG}], "2026-12-01T10:00:07Z")]
+    agents = [MAIN, EXPLORE]
+    subs, spawned = _subagents(agents, recs, _units(agents, recs, "task"))
+    assert subs[0]["task"] == 0 and spawned == {("main", 0): ["a1"]}
+
+
+def test_agents_seen_only_in_records_are_listed_once():
+    recs = _task0() + [_rec("o1", "orphan", "assistant", [{"type": "text", "text": "x"}], "2026-12-01T10:03:00Z")]
+    agents = [MAIN, EXPLORE, dict(EXPLORE)]                     # a duplicate entry too
+    subs, _ = _subagents(agents, recs, _units(agents, recs, "task"))
+    assert sorted(x["agent_id"] for x in subs) == ["a1", "orphan"]
+
+
+def test_never_started_agents_sort_last_and_the_cap_keeps_the_earliest():
+    pending = {"agent_id": "z9", "agent_type": None, "description": None, "parent_agent_id": "main",
+               "parent_tool_use_id": None}
+    agents = [MAIN, pending, EXPLORE]
+    subs, _ = _subagents(agents, _task0(), _units(agents, _task0(), "task"))
+    assert [x["agent_id"] for x in subs] == ["a1", "z9"]
+    assert MAX_LISTED_SUBAGENTS == 200
+
+
+def test_nested_subagents_have_their_depth_and_no_task():
+    child = {"agent_id": "c3", "agent_type": "Explore", "description": "deeper", "parent_agent_id": "a1",
+             "parent_tool_use_id": None}
+    recs = _task0() + [_rec("c1", "c3", "assistant", [{"type": "text", "text": "y"}], "2026-12-01T10:03:00Z")]
+    agents = [MAIN, EXPLORE, child]
+    subs, _ = _subagents(agents, recs, _units(agents, recs, "task"))
+    c = next(x for x in subs if x["agent_id"] == "c3")
+    assert c["spawn_depth"] == 2 and c["parent_agent_id"] == "a1" and c["task"] is None
+
+
+def test_long_descriptions_are_clipped_and_leaf_lists_are_sorted():
+    many = [dict(HELPER, agent_id=f"h{i}", description="d" * 1000) for i in (3, 1, 2)]
+    recs = _task0() + [_rec(f"x{i}", f"h{i}", "assistant", [{"type": "text", "text": "z"}],
+                            "2026-12-01T10:02:30Z") for i in (3, 1, 2)]
+    agents = [MAIN, *many]
+    subs, spawned = _subagents(agents, recs, _units(agents, recs, "task"))
+    hs = [x for x in subs if x["agent_id"].startswith("h")]
+    assert len(hs) == 3 and all(len(x["description"]) <= 201 for x in hs)
+    assert spawned[("main", 0)] == ["h1", "h2", "h3"]      # a1 is in the records but has no known parent

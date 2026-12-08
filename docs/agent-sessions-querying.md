@@ -1,18 +1,19 @@
 # Querying the agent tubes sessions noosphere
 
 For anyone building on Orrery's view of the office's agent work (Claude Code, Codex, pi sessions),
-for example an Ikebana-style showcase. Checked against the Spark on 2026-12-07 (orrery main `2b69b86`).
+for example an office showcase. The concrete host, noosphere id and collection id for a
+deployment live in its ops repo (for the office display: orrery-office-display), not here.
 
 ## Where it is
 
 | | |
 |---|---|
-| API | `http://spark-1dcc:8100` (tailnet) or `http://192.168.23.172:8100` (office LAN). Same API behind the web UI's `/api` on `:3100`. No auth. |
-| Noosphere | **agent tubes sessions**, id `6c6c2fae`. Send the header `X-Workspace-Id: 6c6c2fae` on every call. |
-| Collection | `73a46e6e-d77e-42a6-a162-f58bdf6e08c2` ("Agent sessions", kind `tubes`, provenance `agent_report`). |
+| API | `http://<orrery-host>:8100`. The same API is behind the web UI's `/api` on `:3100`. Local mode has no auth, so keep it on a private network. |
+| Noosphere | The noosphere the agent-tubes source writes into. Send `X-Workspace-Id: <workspace-id>` on every call. |
+| Collection | Its one collection of kind `tubes` ("Agent sessions", provenance `agent_report`). Find its id with `GET /collections`. |
 | Freshness | Updated every 15 min from the agent-tubes lake, plus entity extraction after each pass. Typical lag: 15–20 min. |
-| Coverage | From 2026-12-05 ~05:00 UTC onward (48 h backfill, then continuous). |
-| Viewer | `http://192.168.23.172:3100/n/6c6c2fae/orrery` |
+| Coverage | From the source's first pass (by default 48 h back), then continuous. |
+| Viewer | `http://<orrery-host>:3100/n/<workspace-id>/orrery` |
 
 ## The data model: three levels per session
 
@@ -21,26 +22,27 @@ Every session becomes a small tree. All three levels are documents with `content
 
 | Level | Title pattern | What `content` is | Use it for |
 |---|---|---|---|
-| **Session** (root group) | `Session 01a25145 — hadaashboard` | A neutral multi-paragraph summary of the whole session: goal, approach, outcome. Rewritten in place as the session grows. | **The main unit for a showcase.** |
-| **Agent** (group under the session) | `Session e786cff3 — artifact-host · main` (or `· <subagent>`) | A summary of one agent's part: the main agent, or a sub-agent it spawned. | How the work was done: fan-out, sub-agents. |
-| **Task** (leaf) | `Session 9f45d8b4 — Noospheric-Orrery · main · task 46` | One task: a user prompt and what the agent did. See the privacy note. | Precise timing and what happened in a time window. |
+| **Session** (root group) | `Session 01a25145 — doorbell-app` | A neutral multi-paragraph summary of the whole session: goal, approach, outcome. Rewritten in place as the session grows. | **The main unit for a showcase.** |
+| **Agent** (group under the session) | `Session e786cff3 — web-app · main` (or `· <subagent>`) | A summary of one agent's part: the main agent, or a sub-agent it spawned. | How the work was done: fan-out, sub-agents. |
+| **Task** (leaf) | `Session 9f45d8b4 — web-app · main · task 46` (`· phase N` when a big task is split) | One task: a user prompt and what the agent did. See the privacy note. | Precise timing and what happened in a time window. |
 
 > **Privacy: read before using task leaves.** Leaves with `metadata.unit = "extractive"` hold the
 > user's prompt and the agent's reply nearly verbatim (`Asked: … / Agent: …`). Treat leaf **text** as
 > private: use leaves for *timing and grouping*, and take everything you display from the session
 > and agent summaries, which are neutral rewrites.
 
-### Metadata (only via `GET /documents/{id}?include=metadata`)
+### Metadata (`GET /documents/{id}?include=metadata`)
 
-The list endpoints don't return metadata; fetch it per document.
+List responses carry only `facets.work_unit` (enough to group by repo); everything else below
+needs one fetch per document.
 
 **Session level**
 
 ```json
 {
-  "session_key": "tubes:harper@disaster/01a25145-…",
-  "contributor": "harper",              // uploader, after aliases (michaelsugimura → sugi)
-  "cwd": "/Users/harper/Public/src/2389/hadaashboard",
+  "session_key": "tubes:<uploader>@<host>/<session-uuid>",
+  "contributor": "alex",                // the uploader's name, after the source's `aliases`
+  "cwd": "/home/alex/src/doorbell-app",
   "git_branch": null,
   "lifecycle": "active",                // active | inactive | ended
   "started_at": "2026-12-07T16:11:51.859000Z",
@@ -50,7 +52,7 @@ The list endpoints don't return metadata; fetch it per document.
   "subagent_count": 2,                  // sub-agents spawned in the session (any agent type)
   "subagents": [                        // first 200, by start time
     {"agent_id": "a55b14fa28db152c8", "agent_type": "general-purpose",
-     "description": "Spec review: slice 5d data and stores", "parent_agent_id": "main",
+     "description": "Spec review: data and stores", "parent_agent_id": "main",
      "spawn_depth": 1, "task": 0, "started_at": "2026-12-05 13:58:06", "ended_at": "2026-12-05 14:00:07"}
   ],
   "work_unit": {"key": "github.com/2389-research/orrery", "keys": [...],
@@ -61,22 +63,23 @@ The list endpoints don't return metadata; fetch it per document.
 
 `work_unit` is how a session maps to a **repo or project**. `work_unit.key` is the stable project
 key: the git remote when there is one (`source: "git_remote"`, e.g. `github.com/2389-research/orrery`),
-otherwise the folder name (`source: "folder"`, e.g. `hadaashboard`). `units[].repo_name` and
+otherwise the folder name (`source: "folder"`, e.g. `doorbell-app`). `units[].repo_name` and
 `repo_remote` name the repo.
 
 **Agent level:** `agent_id` (`main` or a sub-agent id), `agent_type`, `description` (the task the
 parent gave a sub-agent), `spawn_depth`, `parent_tool_use_id`, `work_unit`. **No `occurred_at`.**
 
-**Task leaf:** `agent_id`, `task` (number), `phase`, `prompt` (truncated, private), `occurred_at`,
+**Task leaf:** `agent_id`, `task` (0-based; titles say task N+1), `phase`, `prompt` (truncated, private), `occurred_at`,
 `ended_at`, `unit` (`extractive` for verbatim tasks), and `subagents` (ids of the sub-agents this
 task spawned, or null).
 
 **Sub-agents** (orrery#149 and later): `agent_type` and `description` come from Claude Code's Task
 call (Explore, general-purpose, code reviewers…); pi and Codex report neither. `task` is the
-parent's task that spawned it (by the spawn call, else by time). `parent_agent_id: null` means the
+parent's task that spawned it (0-based; by the spawn call, else by time; none for a sub-agent of a
+sub-agent). The list keeps the earliest 200 by start time; `subagent_count` is the full count. `parent_agent_id: null` means the
 parent couldn't be resolved. Counting sub-agents active in a window: those whose
-`started_at`–`ended_at` overlaps it (end = last recorded line). Clint's `pirun-*` worker, scout and
-reviewer runs appear as separate sessions, not as sub-agents.
+`started_at`–`ended_at` overlaps it (end = last recorded line). Tools that launch each worker as
+its own pi run (`pirun-*` sessions) show those runs as separate sessions, not as sub-agents.
 
 Every document also has `domains` (taxonomy paths such as `software/dev-process/code-review`) in
 list responses, and `entities` (extracted concepts, tools, repos, people) from `GET /documents/{id}`.
@@ -90,7 +93,7 @@ list responses, and `entities` (extracted concepts, tools, repos, people) from `
 | `since`, `until` | ISO-8601 (`2026-12-07T14:00:00`), or relative `-<n>m`, `-<n>h`, `-<n>d` (`since=-2h`). |
 | `window` | Preset: `today` (= last 24 h, not since midnight), `2d`, `1w`, `2w`, `1m`, `all`. Can't be combined with `since`/`until`. |
 | `as_of` | Point-in-time view. |
-| `collection` | `73a46e6e-…`, so only agent sessions are included. |
+| `collection` | The `tubes` collection's id, so only agent sessions are included. |
 | `domain` | Taxonomy prefix, e.g. `software/frontend`. |
 | `order` | `asc` or `desc`. `limit` and `offset` page through the results. |
 
@@ -119,8 +122,8 @@ Slice the **leaves** by time, group them by session, then read each session's su
 import json, urllib.parse, urllib.request
 from collections import defaultdict
 
-API, WS = "http://spark-1dcc:8100", "6c6c2fae"
-COLL = "73a46e6e-d77e-42a6-a162-f58bdf6e08c2"
+API, WS = "http://<orrery-host>:8100", "<workspace-id>"
+COLL = "<tubes-collection-id>"
 
 def get(path, **params):
     q = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
@@ -138,8 +141,8 @@ def docs(**slice_params):                       # all pages of a sliced list
         offset += 500
 
 def level(title):                               # session | agent | task, from the title shape
-    parts = title.split(" · ")
-    return "session" if len(parts) == 1 else "task" if parts[-1].startswith("task ") else "agent"
+    parts = title.split(" · ")                  # a split task ends "· task N · phase M"
+    return "session" if len(parts) == 1 else "task" if any(p.startswith("task ") for p in parts) else "agent"
 
 # Tasks that happened in the last 3 hours, grouped by session.
 active = defaultdict(list)
@@ -198,7 +201,7 @@ going. From the tasks: their count and spacing, i.e. one long focused run versus
 ### 6. Through MCP instead of HTTP
 
 Orrery's MCP server (`noospheric-orrery`) exposes the same reads to an agent:
-- `select_noosphere("6c6c2fae")`;
+- `select_noosphere("<workspace-id>")`;
 - `list_documents` and `get_document`;
 - `search_knowledge_graph`;
 - `list_entities`, `explore_domain`, `get_neighborhood`.
@@ -208,17 +211,18 @@ domain, collection) that every read then respects. Handy for a fixed "last 24 h"
 
 ## Gaps and gotchas
 
-- **No metadata in lists.** Session, repo, contributor and PRs need one `GET /documents/{id}?include=metadata`
-  per session. That's fine for tens of sessions, slow for hundreds. A small Orrery PR could add
-  `include=metadata` to `GET /documents`, or a `/sessions` endpoint.
+- **Most metadata isn't in lists.** Lists carry `facets.work_unit`; contributor, timing, PRs and
+  sub-agents need one `GET /documents/{id}?include=metadata` per session. That's fine for tens of
+  sessions, slow for hundreds; a small Orrery change could add `include=metadata` to the list.
 - **"Active now" isn't sliceable.** Slicing uses `occurred_at` (session start). For "active in
   the last hour", go through the leaves (recipe 1), or fetch roots and filter on
   `metadata.last_activity_at`.
 - **Session and agent summaries change in place** as sessions grow: same document id, new
-  content. Task leaves are append-only. A task whose text changed is soft-deleted and replaced, and
-  lists only return live documents.
+  content. Task leaves keep their text (a task whose text changed is soft-deleted and replaced), but
+  their metadata is updated in place when a sub-agent they spawned is linked later. Lists only
+  return live documents.
 - **`window=today` means the last 24 hours,** not since midnight.
-- **Contributors are uploader names after aliasing** (`sugi`, `harper`, `clint`, `dylan`, …). For
+- **Contributors are uploader names after aliasing** (set by the source's `aliases`). For
   a showcase, credit people by name only as bylines, never as rankings or volume.
 - **`/stretches` is for transcripts (Clover).** It has nothing for this noosphere.
 - **The graph endpoints** (`/graph`, `/collections/{id}/structure`) give the whole-noosphere
