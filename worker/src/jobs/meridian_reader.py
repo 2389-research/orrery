@@ -322,6 +322,7 @@ def iter_task_units(records: list[dict], agents: list[dict], linked: set | None 
                     "seq": seq, "task": ti, "phase": pi,
                     "prompt": t["prompt"],
                     "occurred_at": _created_at_fmt(ts[0]) if ts else None,
+                    "occurred_ts": ts[0] if ts else None,   # full precision (ordering); not stored
                     "ended_at": _created_at_fmt(ts[-1]) if ts else None,
                     "text": text,
                     "extractive": extractive,

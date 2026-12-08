@@ -5,6 +5,7 @@
 
 import asyncio
 import hashlib
+from datetime import datetime, timezone
 import json
 import os
 import uuid
@@ -112,13 +113,108 @@ def _leaf_title(agent_title: str, seg: dict, phases_per_task: dict) -> str:
     return t
 
 
-def _leaf_meta(seg: dict) -> dict | None:
+def _leaf_meta(seg: dict, spawned: dict | None = None) -> dict | None:
+    """Task leaves only. `subagents` names the sub-agents this task spawned (see _subagents)."""
     if "task" not in seg:
         return None
     return {"agent_id": seg["agent_id"], "task": seg["task"], "phase": seg["phase"],
             "prompt": _clip(seg.get("prompt") or "", 500) or None,
             "occurred_at": seg.get("occurred_at"), "ended_at": seg.get("ended_at"),
-            "unit": "extractive" if seg.get("extractive") else "summary"}
+            "unit": "extractive" if seg.get("extractive") else "summary",
+            "subagents": (spawned or {}).get((seg["agent_id"], seg["task"])) or None}
+
+
+MAX_LISTED_SUBAGENTS = 200
+
+
+def _ts_key(ts):
+    """Order timestamps at full precision whatever their format (ISO with Z and fractions,
+    or the stored "YYYY-MM-DD HH:MM:SS"); None sorts first."""
+    if not ts:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    try:
+        d = datetime.fromisoformat(str(ts).replace("Z", "+00:00").replace(" ", "T"))
+    except ValueError:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def _subagents(agents: list[dict], records: list[dict], segments: list[dict]) -> tuple[list[dict], dict]:
+    """Every sub-agent in the session: what spawned it and when, from what the ingest already
+    has (no model calls). Returns (list for the session metadata, {(agent_id, task): [ids]}
+    for the task leaves that spawned them).
+
+    The spawning task is the task of the agent that issued the spawn call (a Claude Task
+    tool_use, via parent_tool_use_id) at that call's time; for sub-agents reported without a
+    spawn call (pi, Codex), the parent agent's task running when the sub-agent started.
+    A sub-agent of a sub-agent gets no task (linked sub-agents have no task units of their
+    own); in segment mode nothing has a task. `task` is 0-based (leaf titles say task N+1)."""
+    parents = _resolve_parents(agents, records)
+    spans: dict[str, list] = {}
+    spawn_at: dict[str, tuple] = {}
+    for r in records:
+        aid, ts = r.get("agent_id") or "main", r.get("sort_ts") or r.get("timestamp")
+        if ts:
+            sp = spans.setdefault(aid, [ts, ts])
+            if _ts_key(ts) < _ts_key(sp[0]):
+                sp[0] = ts
+            if _ts_key(ts) > _ts_key(sp[1]):
+                sp[1] = ts
+        raw = r.get("raw")
+        msg = raw.get("message") if isinstance(raw, dict) else None
+        for b in msg.get("content") if isinstance(msg, dict) and isinstance(msg.get("content"), list) else []:
+            if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("id"):
+                spawn_at.setdefault(b["id"], (aid, ts))
+    tasks: dict[str, list] = {}
+    for seg in segments:
+        start = seg.get("occurred_ts") or seg.get("occurred_at")
+        if "task" in seg and start:
+            tasks.setdefault(seg["agent_id"], []).append((_ts_key(start), seg["task"]))
+
+    def task_at(agent, ts):
+        best = None
+        if ts:
+            for start, task in sorted(tasks.get(agent) or []):
+                if start <= _ts_key(ts):
+                    best = task
+        return best
+
+    def depth(aid):
+        d, cur, seen = 0, parents.get(aid), {aid}
+        while cur and cur not in seen:
+            seen.add(cur)
+            d += 1
+            cur = parents.get(cur)
+        return d
+
+    by_id: dict[str, dict] = {}
+    for a in agents:
+        if a.get("agent_id") and a["agent_id"] != "main":
+            by_id.setdefault(a["agent_id"], a)
+    for aid in spans:                         # agents seen only in records
+        if aid != "main":
+            by_id.setdefault(aid, {"agent_id": aid})
+    out, spawned = [], {}
+    for aid, a in by_id.items():
+        span = spans.get(aid)
+        by, at = spawn_at.get(a.get("parent_tool_use_id") or "", (None, None))
+        by = by or parents.get(aid)
+        at = at or (span[0] if span else None)
+        task = task_at(by, at) if by else None
+        desc = a.get("description")
+        out.append({"agent_id": aid, "agent_type": a.get("agent_type"),
+                    "description": _clip(desc, 200) if isinstance(desc, str) else desc,
+                    "parent_agent_id": parents.get(aid), "spawn_depth": depth(aid), "task": task,
+                    "started_at": _created_at_fmt(span[0]) if span else None,
+                    "ended_at": _created_at_fmt(span[1]) if span else None,
+                    "_start": span[0] if span else None})
+        if by and task is not None:
+            spawned.setdefault((by, task), []).append(aid)
+    # earliest first; never-started agents last (the metadata keeps the earliest 200)
+    out.sort(key=lambda x: (x["_start"] is None, _ts_key(x["_start"]), x["agent_id"]))
+    for x in out:
+        del x["_start"]
+    return out, {k: sorted(v) for k, v in spawned.items()}
 
 
 def _phases_per_task(segments) -> dict:
@@ -175,8 +271,10 @@ def _agent_meta(a, aid, parent_id, depth, work_unit=None):
     return meta
 
 
-def _session_meta(session_key, session, pr_links, children_hash, work_unit=None):
-    return {"session_key": session_key, "contributor": session.get("contributor"),
+def _session_meta(session_key, session, pr_links, children_hash, work_unit=None, subagents=None):
+    subagents = subagents or []
+    return {"subagents": subagents[:MAX_LISTED_SUBAGENTS], "subagent_count": len(subagents),
+            "session_key": session_key, "contributor": session.get("contributor"),
             "occurred_at": _created_at_fmt(session.get("started_at")),
             "cwd": session.get("cwd"), "git_branch": session.get("git_branch"),
             "lifecycle": session.get("lifecycle"), "started_at": session.get("started_at"),
@@ -307,8 +405,9 @@ async def _rederive_session(conn, relay, sum_model, fetch, collection_id, sessio
             conn.execute(
                 "UPDATE document_domains SET domain_path=? WHERE domain_path=? AND document_id IN "
                 "(SELECT id FROM documents WHERE source_path=?)", (dom, old_dom, source_path))
+        subs, spawned = _subagents(agents, records, segments)
         _set_doc_content(conn, group_id, session_rollup, _session_meta(session_key, session, pr_links, sess_hash,
-                                                                  units.get("__session__")))
+                                                                  units.get("__session__"), subs))
         for aid in sorted(agent_content, key=_depth):
             a = agent_by_id[aid]
             parent_id = parents.get(aid)
@@ -327,12 +426,17 @@ async def _rederive_session(conn, relay, sum_model, fetch, collection_id, sessio
             aid, seq = seg["agent_id"], seg["seq"]
             current.add((aid, seq))
             if action == "reuse":
+                # Same text, same summary; but a sub-agent it spawned may have been linked since.
+                lm = _leaf_meta(seg, spawned)
+                if lm is not None and stored[(aid, seq)]["leaf"]:
+                    conn.execute("UPDATE documents SET metadata=? WHERE id=? AND metadata IS NOT ?",
+                                 (json.dumps(lm), stored[(aid, seq)]["leaf"], json.dumps(lm)))
                 continue
             if action == "replace":
                 _invalidate_doc(conn, stored[(aid, seq)]["leaf"])
             leaf_id = write_doc(conn, collection_id, summ, SESSION_CONTENT_TYPE, "leaf", titles[aid],
                                 "classified", _leaf_title(titles[aid], seg, ppt), dom,
-                                metadata=_leaf_meta(seg), source_path=source_path)
+                                metadata=_leaf_meta(seg, spawned), source_path=source_path)
             conn.execute(
                 "INSERT INTO meridian_segments (session_key, segment_hash, agent_id, seq, summary, leaf_doc_id) "
                 "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(session_key, agent_id, seq) DO UPDATE SET "
@@ -432,6 +536,7 @@ async def _process_session(conn, relay, sum_model, classify_model, taxonomy, fet
     source_path = f"meridian:{session_key}"
     pr_links = ((session.get("rollup") or {}).get("outputs") or {}).get("pr_links") or []
     units = resolve_work_units(agents, session, records)
+    subs, spawned = _subagents(agents, records, segments)
     parents = _resolve_parents(agents, records)
     # agents with segments, plus any agent on the path to the root of one (so parents exist)
     agent_by_id = {a["agent_id"]: a for a in agents}
@@ -457,7 +562,7 @@ async def _process_session(conn, relay, sum_model, classify_model, taxonomy, fet
             title, dom, source_path=source_path,
             metadata=_session_meta(session_key, session, pr_links,
                                    _children_hash([s for _, s in summaries]),
-                                   units.get("__session__")))
+                                   units.get("__session__"), subs))
         for aid in sorted(by_agent_or_ancestors(by_agent, parents), key=_depth):
             a = agent_by_id[aid]
             parent_id = parents.get(aid)
@@ -478,7 +583,7 @@ async def _process_session(conn, relay, sum_model, classify_model, taxonomy, fet
             for seg, s in items:
                 leaf_id = write_doc(conn, collection_id, s, SESSION_CONTENT_TYPE, "leaf", titles[aid],
                                     "classified", _leaf_title(titles[aid], seg, ppt), dom,
-                                    metadata=_leaf_meta(seg), source_path=source_path)
+                                    metadata=_leaf_meta(seg, spawned), source_path=source_path)
                 conn.execute(
                     "INSERT INTO meridian_segments (session_key, segment_hash, agent_id, seq, "
                     "summary, leaf_doc_id) VALUES (?, ?, ?, ?, ?, ?)",
